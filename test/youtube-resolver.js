@@ -419,8 +419,9 @@ check('speed limit is forwarded to yt-dlp', /--limit-rate/.test(ytSrc));
 check('resume is enabled (--continue)', /'--continue'/.test(ytSrc));
 check('no shell, argv only (no shell:true)', !/shell:\s*true/.test(ytSrc));
 check('url is passed after -- (no argument injection)', /args\.push\('--', String\(url\)\)/.test(ytSrc));
-check('pause flips a youtube row with no engine state',
-  /dl\.status === 'downloading' && dl\.provider === 'youtube'/.test(dmSrc));
+check('pause flips a row with no engine state — every subprocess-driven row, not just youtube',
+  /noEngineState && \(dl\.status === 'connecting' \|\| dl\.status === 'queued' \|\|[\s\S]{0,120}dl\.status === 'downloading'\)/.test(dmSrc) &&
+  !/dl\.status === 'downloading' && dl\.provider === 'youtube'/.test(dmSrc));
 check('missing yt-dlp never throws at require time',
   !/throw new Error\(ytdlpMissingMessage/.test(dmSrc) && /ytdlpMissingMessage\(\), 'missing'/.test(dmSrc));
 

@@ -109,9 +109,12 @@ class RemoteAccess {
   revokeAll() {
     const n = this.tokens.size;
     this.tokens.clear();
-    for (const [code, entry] of this.codes) {
-      if (entry.status === 'approved') this.codes.delete(code);
-    }
+    // Every outstanding pairing request dies with the tokens — not just the
+    // ones already approved. A code whose native dialog is still open would
+    // otherwise mint a FRESH token after the revoke, so a user who believed
+    // they had cut off remote access would still be granting it by answering
+    // the stale dialog. Revoke must be final.
+    for (const code of [...this.codes.keys()]) this.codes.delete(code);
     return n;
   }
 

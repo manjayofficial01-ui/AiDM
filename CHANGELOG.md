@@ -3,6 +3,125 @@
 All releases, newest first. The README describes what AiDM *is*; this file
 records what changed in each version.
 
+## Unreleased — Bug-hunt fixes
+
+**Fixed — a paused torrent never resumed.** Pausing a magnet paused the swarm
+and set the row to *Paused*, but resuming re-entered `TorrentEngine.start()`,
+which only re-attached to the live torrent and returned — it never lifted the
+pause. The row flipped to *Downloading* at 0 B/s and the swarm never moved
+again. Re-attaching now resumes the torrent.
+
+**Fixed — Pause did nothing for gallery, course, HLS and DASH rows.** Those
+rows run outside the HTTP engine (a gallery-dl or yt-dlp child owns them) and
+their abort watchers all key off `status === 'paused'`. Only rows tagged
+`provider === 'youtube'` were flipped, so every other subprocess-driven row
+kept downloading after a Pause — and could not be resumed either.
+
+**Fixed — a stale progress tick could strand a queued row.** A tick arriving
+after a row was re-queued promoted it to *downloading*. The phantom status
+consumed a concurrency slot while the queue only ever starts rows whose
+status is exactly *queued*, so the row sat at 0 % forever. A queued row has
+no engine task, so any tick for it is stale by definition.
+
+**Fixed — a weekly schedule could vanish for a week.** `computeNextRun()`
+advanced by 24 h of absolute time. Across a DST change that is 23 h or 25 h
+of wall-clock time: a daily 03:00 schedule reported its next run at 04:00,
+and a weekly schedule could report *no upcoming run at all* — the schedule
+disappeared from the Settings › Scheduler list for a week while still armed
+and still firing. Next-run arithmetic is now calendar-based.
+
+**Fixed — cancelling a torrent orphaned its data.** Cancel removed the row
+but kept the swarm's chunk store, so the bytes stayed on disk with nothing
+left in the list to manage them. Cancel now follows the HTTP engine's rule:
+an in-flight download discards its partial data, a finished one keeps its
+files.
+
+**Fixed — revoking remote access could be undone by a stale dialog.**
+"Revoke remote tokens" in Settings › Trust killed every issued token but left
+outstanding pairing requests alive, so a client whose approval dialog was
+still open could still be approved afterwards and mint a fresh token.
+Revoking now also invalidates every pending pairing request.
+
+**Fixed — the test suite aborted at suite 52 on a stock Windows machine.**
+Two TLS suites shell out to `openssl` to mint a self-signed certificate. When
+OpenSSL was not on PATH the spawn threw at module load, and because
+`test/run-all.js` stops at the first failing suite, the remaining 70 suites
+never ran. The suites now resolve OpenSSL from PATH or from the Git for
+Windows install, and skip loudly when it is genuinely absent.
+
+**Fixed — a stale child process could disable app-aware bandwidth.**
+Restarting the system-throughput sampler inside the old child's exit window
+let the stale exit mark the NEW watch unavailable, killing the feature for
+the rest of the session while its process kept running.
+
+**Fixed — a multi-file metalink downloaded one file at a time.** The sibling
+files were queued but nothing started them until the parent finished.
+
+**Fixed — the renderer's open-file guard could be walked out of.** `open-file`
+and `open-folder` compared LEXICAL paths, so a junction planted inside a
+download folder passed every containment check while pointing at a file
+elsewhere on the disk. The guard now resolves every path through `realpath`
+(the same rule the "delete from disk" action already used), and the decision
+moved into a pure, unit-tested module.
+
+**Hardened — the renderer now carries a Content-Security-Policy.** The
+renderer holds a privileged preload bridge (`readClipboard`,
+`deleteFileFromDisk`, `openExternal`), so a strict policy is the second line
+of defence against a future injection. The inline theme bootstrap moved to
+`ui/theme-boot.js` and the pending chip's inline `onclick` became a listener,
+so the policy needs no `unsafe-inline` for scripts.
+
+**Fixed — `open-external` accepted any path starting with the allowed prefix.**
+`/manjayofficial01-ui/AiDM-evil` — a different repository whose name merely
+extends the allowed one — was openable. The path must now equal the allowed
+repository or sit inside it.
+
+**Fixed — session cookies could cross to a different host on redirect.** The
+redirect guard decides whether a `Cookie` / `Authorization` header may survive a
+hop by comparing the last two labels of each host. For IP addresses that is
+wrong: `172.16.0.1` and `192.168.0.1` both reduced to `0.1`, and `1.2.3.4` and
+`11.2.3.4` both to `3.4` — two unrelated hosts were treated as one domain and
+the session cookie was forwarded to them. An IP address is now its own origin,
+so only an exact match counts.
+
+**Fixed — signed URLs landed in the MCP audit log in cleartext.** The bridge
+audits the error message of every failed command. The redactor only caught a
+string that was *entirely* a URL, so `failed https://cdn/x.zip?token=SECRET`
+kept the token in cleartext in the log on disk, and an object detail was never
+redacted at all. Every URL embedded in the text is now redacted, and object
+details get the same treatment.
+
+**Fixed — a piece manifest that did not cover the file was reported as
+"verified".** The piece manifest is the server's list of per-piece hashes (a
+metalink's `<pieces>` block). A manifest whose hash count disagreed with the
+file size was rejected by the normalizer — but the verifier read that as
+"there is nothing to check" and returned a pass, so a download whose integrity
+was never established was finalized as verified, with not one byte hashed. A
+manifest that does not cover the file is now a failed download with a clear
+message: a broken manifest cannot be repaired by re-downloading bytes.
+
+**Fixed — a split download could leave its connection stuck.** When the engine
+splits a segment while its response is already streaming, the segment ends
+early and the rest of the response body is never read. The reader was cancelled
+only when the segment had *not* finished, so the body of a successful segment
+was left undrained — which keeps the socket out of the connection pool and
+half-open until the server times it out. An undrained body is now released; a
+body that was read in full is left alone so the connection is still reused.
+
+**Cleaned up:** the extension no longer receives the user's local download
+folder paths with the connection status (it never used them), the connection
+chip coerces its numbers before they reach the markup, the segment-map
+helpers use a real escaping fallback, the completion flourish no longer
+accumulates ids for removed rows, two exported helpers with no call site
+anywhere were removed (`cachedJsRuntime`, `metalinkRequestOptions`), and a
+comment that claimed a status was not in the progress-override set when it
+was.
+
+New regression suites: `test/queue-pause.js`, `test/scheduler-dst.js`,
+`test/owned-paths.js` (the last one plants a real Windows junction) and
+`test/worker-drain.js`. Full suite: **126/126 passed**, and `npm test` now runs
+to the end on a machine without OpenSSL on `PATH`.
+
 ## What's New in v6.1.0 — Trust Control Center, Transfer Health and remote nodes
 
 **New — Settings › Trust puts every local door in one place.** It shows live

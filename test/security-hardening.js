@@ -24,6 +24,7 @@ const { DownloadManager } = require('../src/download-manager');
 const { DownloadEngine } = require('../src/download-engine');
 const { DownloadTask } = require('../src/engine/task');
 const gallerydl = require('../src/gallery-dl');
+const { isSameRegistrableDomain } = require('../src/url-hygiene');
 
 let pass = 0, fail = 0;
 function check(name, cond, extra) {
@@ -91,6 +92,28 @@ console.log('\n── cookie scoping (metalink mirrors / sibling rows) ──');
   const other = t.headersForTarget('https://collector.evil.example.net/file.zip');
   check('mirror probe on same registrable domain keeps the Cookie header', same.Cookie === 'sid=session-secret');
   check('mirror on a foreign domain fetches WITHOUT Cookie', other && !other.Cookie && other['User-Agent'] === 'ua');
+}
+{
+  // An IP address is its own origin: there is no registrable domain to
+  // share. The label logic matched '172.16.0.1' with '192.168.0.1' (both
+  // reduce to the root '0.1') and '1.2.3.4' with '11.2.3.4' (root '3.4'),
+  // so a redirect between two unrelated hosts kept the session cookie.
+  check('two different IP addresses are NOT the same domain',
+    !isSameRegistrableDomain('1.2.3.4', '11.2.3.4'));
+  check('two IPs in different private ranges are NOT the same domain',
+    !isSameRegistrableDomain('172.16.0.1', '192.168.0.1'));
+  check('two different IPv6 addresses are NOT the same domain',
+    !isSameRegistrableDomain('::1', '::2'));
+  check('the SAME IP address is still the same domain',
+    isSameRegistrableDomain('1.2.3.4', '1.2.3.4'));
+  check('an IP and a domain name are NOT the same domain',
+    !isSameRegistrableDomain('1.2.3.4', 'example.com'));
+  check('real sibling subdomains still share a domain',
+    isSameRegistrableDomain('a.s3.amazonaws.com', 'b.s3.amazonaws.com'));
+  // The end-to-end consequence: a redirect to a different IP must lose the
+  // cookie.
+  eq('cookies never cross to a different IP address',
+    dm._scopedCookies('sid=session-secret', 'https://1.2.3.4/f.zip', 'https://11.2.3.4/f.zip'), null);
 }
 
 // ── 4. The post-download hook refuses interpreters ──────────────────────────
@@ -188,6 +211,38 @@ console.log('\n── source guards ──');
 
   const mainSrc = readRepo('main.js');
   check('extension pairing dialog defaults to Block', /defaultId: 1,/.test(mainSrc));
+
+  // ── Renderer Content-Security-Policy ──
+  // The renderer has a privileged preload bridge (readClipboard,
+  // deleteFileFromDisk, openExternal), so an injected script would be a
+  // full-privilege foothold. The policy is the second line of defence.
+  const indexHtml = readRepo('ui/index.html');
+  const csp = (indexHtml.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/) || [])[1] || '';
+  check('the renderer declares a Content-Security-Policy', !!csp, csp);
+  check('the policy defaults to self', /default-src 'self'/.test(csp));
+  check('the policy does not allow inline script', /script-src 'self'/.test(csp) &&
+    !/script-src[^;]*'unsafe-inline'/.test(csp));
+  check('the policy pins base-uri, object-src and form-action',
+    /base-uri 'none'/.test(csp) && /object-src 'none'/.test(csp) && /form-action 'none'/.test(csp));
+  check('the policy still allows the loopback status probe',
+    /connect-src[^;]*127\.0\.0\.1/.test(csp));
+  check('no inline <script> body survives in the renderer',
+    !/<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i.test(indexHtml));
+  check('no inline event handler survives in the renderer', !/\son[a-z]+\s*=\s*"/i.test(indexHtml));
+  check('the theme bootstrap moved to its own file',
+    /<script src="theme-boot\.js"><\/script>/.test(indexHtml) &&
+    fs.existsSync(path.join(__dirname, '..', 'ui', 'theme-boot.js')));
+  const locationHtml = readRepo('ui/location-dialog.html');
+  check('the location dialog declares a CSP too',
+    /<meta http-equiv="Content-Security-Policy"/.test(locationHtml));
+
+  // The open-file / open-folder guard must resolve symlinks, not compare
+  // lexical paths — a junction inside a download folder used to pass.
+  const ownedPaths = readRepo('src/owned-paths.js');
+  check('the owned-path guard canonicalises through realpath',
+    /canonicalSavePath/.test(ownedPaths) && !/path\.resolve\(p\)\s*===\s*abs/.test(mainSrc));
+  check('open-external requires a path boundary, not a bare prefix',
+    /ALLOWED_EXTERNAL_PATH_PREFIX \+ '\/'/.test(mainSrc));
 
   const gsrc = readRepo('src/gallery-dl.js');
   check('gallery-dl stderr tail passes through redact()', /redact\(String\(stderrTail/.test(gsrc));

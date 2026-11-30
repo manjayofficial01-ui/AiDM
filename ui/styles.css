@@ -235,7 +235,7 @@ svg.icon, .btn-icon svg, .cat-icon svg, .empty-icon svg, .modal-header svg, .ctx
 @media (max-width: 1000px) {
   .app-subtitle { display: none; }
   .toolbar { padding: 6px 8px; gap: 6px 8px; }
-  .speed-label, .status-label { display: none; }
+  .status-label { display: none; }
   .sidebar { width: 160px; }
   .modal-body { padding: 14px; }
   .settings-layout { flex-direction: column; }
@@ -302,7 +302,7 @@ svg.icon, .btn-icon svg, .cat-icon svg, .empty-icon svg, .modal-header svg, .ctx
   white-space: nowrap;
   flex-shrink: 0;
 }
-.speed-label, .status-label { color: var(--text-muted); letter-spacing: .3px; }
+.status-label { color: var(--text-muted); letter-spacing: .3px; }
 .speed-value { color: var(--success); font-weight: 650; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .status-value { color: var(--accent-soft); font-weight: 650; font-family: var(--font-mono); }
 .speed-sparkline {
@@ -832,7 +832,6 @@ body.sidebar-collapsed .sidebar-collapse { right: 50%; transform: translateX(50%
   line-height: 1.45;
 }
 .field-error.visible { display: block; }
-.settings-hint.is-error { color: var(--state-danger); }
 @keyframes field-shake {
   0%, 100% { transform: translateX(0); }
   25% { transform: translateX(-3px); }

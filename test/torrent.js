@@ -121,6 +121,13 @@ class FakeClient extends EventEmitter {
   // Pause / resume / remove.
   check('pause reaches the torrent', engine.pause('t1') === true && t.paused === true);
   check('resume reaches the torrent', engine.resume('t1') === true && t.paused === false);
+  // The manager's resume path RE-ENTERS start() on a row whose torrent is
+  // still attached. That re-attach used to leave the swarm paused forever, so
+  // the row claimed "Downloading" at 0 B/s and never moved again.
+  engine.pause('t1');
+  await engine.start({ id: 't1', url: MAGNET, savePath: TMP });
+  check('re-attaching to a paused torrent resumes it', t.paused === false);
+  check('re-attach did not double-add the torrent', fake.torrents.length === 1);
   engine.remove('t1', { deleteFiles: true });
   check('remove drops the job', !engine.has('t1'));
   check('remove destroys the torrent', t.destroyed === true);

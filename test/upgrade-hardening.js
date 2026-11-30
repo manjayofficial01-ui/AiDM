@@ -199,7 +199,8 @@ console.log('\n── 5. the external-link allowlist ──');
   check('the protocol must be https', /parsed\.protocol !== 'https:'/.test(mainSrc));
   check('the host is compared exactly', /parsed\.hostname\.toLowerCase\(\) !== ALLOWED_EXTERNAL_HOST/.test(mainSrc));
   check('a traversal path cannot pass the prefix check',
-    /parsed\.pathname\.startsWith\(ALLOWED_EXTERNAL_PATH_PREFIX\)/.test(mainSrc));
+    /parsed\.pathname !== ALLOWED_EXTERNAL_PATH_PREFIX &&/.test(mainSrc) &&
+    /parsed\.pathname\.startsWith\(ALLOWED_EXTERNAL_PATH_PREFIX \+ '\/'\)/.test(mainSrc));
 }
 
 // ── 6. A local web page may read, not write ───────────────────────────────

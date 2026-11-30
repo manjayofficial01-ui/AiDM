@@ -33,6 +33,16 @@ try { archiveExtract = require('./archive-extract'); } catch (e) { archiveExtrac
 const RESERVED_WIN_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const PROBE_FRESH_MS = 60 * 1000;
 
+// Statuses a live progress tick may promote to 'downloading'.
+//
+// 'queued' is deliberately NOT in this set. A queued row has no engine task
+// — the start path flips it to 'connecting' synchronously — so a progress
+// tick arriving while it is 'queued' is by definition a stale one from the
+// previous run. Letting it through stranded the row for good: the phantom
+// 'downloading' consumed a concurrency slot, while _fillQueue only ever
+// starts rows whose status is exactly 'queued'.
+const ACTIVE_OVERRIDABLE = new Set(['connecting', 'downloading', 'pending-approval']);
+
 // Team A's real geometry reader (width/height/duration/audio-track presence
 // proven from the container bytes). Required defensively: a missing or broken
 // probe must degrade to "no proven dimensions", never crash the main process
@@ -778,7 +788,6 @@ class DownloadManager extends EventEmitter {
         // A progress tick from the old run can fire right after pause() is
         // called (the 500ms ticker doesn't stop instantly), which would
         // overwrite 'paused' back to 'downloading' and confuse resumeDownload.
-        const ACTIVE_OVERRIDABLE = new Set(['connecting', 'downloading', 'queued', 'pending-approval']);
         if (ACTIVE_OVERRIDABLE.has(dl.status)) {
           dl.status = 'downloading';
         }
@@ -932,7 +941,6 @@ class DownloadManager extends EventEmitter {
         dl.uploadSpeed = data.uploadSpeed;
         dl.uploaded = data.uploaded || 0;
         dl.ratio = data.ratio || 0;
-        const ACTIVE_OVERRIDABLE = new Set(['connecting', 'downloading', 'queued', 'pending-approval']);
         if (ACTIVE_OVERRIDABLE.has(dl.status)) dl.status = 'downloading';
         dl.eta = data.eta != null ? data.eta : dl.eta;
       }
@@ -1358,11 +1366,11 @@ class DownloadManager extends EventEmitter {
     } else {
       this.queue.push(id);
     }
-    // Tell the renderer the row left pending-approval. Without this the row
-    // stayed "Pending" in the UI for the WHOLE transfer (progress ticks could
-    // not fix it — 'pending-approval' was not in the overridable set), so the
-    // toolbar speed summed to 0 B/s while bytes were actually flowing, and
-    // the row's Pause button never appeared.
+    // Tell the renderer the row left pending-approval. A progress tick only
+    // arrives once bytes actually flow, so without this the row kept its
+    // "Pending" look for the whole transfer — the toolbar speed summed to
+    // 0 B/s while data was moving, and the row's Pause button never
+    // appeared until the first tick landed.
     this.emit('download-updated', { ...dl });
     this._persistDownloads(true);
     return dl;
@@ -2827,12 +2835,16 @@ class DownloadManager extends EventEmitter {
     // The engine only knows downloads it already started. A 'connecting' or
     // 'queued' row has no engine state yet — engine.pauseDownload no-oped, so
     // flip the row here or it would silently start downloading anyway.
-    // YouTube rows run outside the engine (yt-dlp child process), so they are
-    // mid-'downloading' with no engine state: pausing them must flip the row
-    // too, or the abort watcher in _startYoutubeDownload would never fire.
+    //
+    // A row with no engine state also runs OUTSIDE the engine: a yt-dlp child
+    // (YouTube, a course, HLS, DASH) or a gallery-dl child. Their abort
+    // watchers all key off `status === 'paused'`, so the row MUST flip here or
+    // the child keeps downloading and the Pause button does nothing. Checking
+    // `provider === 'youtube'` was too narrow — only YouTube rows carry that
+    // provider, so gallery, course, HLS and DASH rows were unpausable.
     const noEngineState = !!dl && !this.engine.getDownload(id);
     if (noEngineState && (dl.status === 'connecting' || dl.status === 'queued' ||
-        (dl.status === 'downloading' && dl.provider === 'youtube'))) {
+        dl.status === 'downloading')) {
       dl.status = 'paused';
       this._persistDownloads(true);
       this.emit('download-paused', { id });
@@ -2896,7 +2908,15 @@ class DownloadManager extends EventEmitter {
     const dl = this.downloads.get(id);
     // Tell any in-flight _startDownload (probing phase) to stand down.
     if (dl) dl._cancelRequested = true;
-    if (dl && dl.isTorrent) this.torrent.remove(id);
+    if (dl && dl.isTorrent) {
+      // Mirror the HTTP engine's guard (download-engine.js → cancelDownload):
+      // a COMPLETED row keeps its files, an in-flight one discards its
+      // partial data. Cancel used to keep the swarm's chunk store
+      // unconditionally — the bytes stayed on disk while the row vanished,
+      // leaving an invisible orphan with nothing in the list to manage it.
+      const isCompleted = dl.status === 'completed';
+      this.torrent.remove(id, { deleteFiles: !isCompleted });
+    }
     this.engine.cancelDownload(id);
     this.queue = this.queue.filter(qid => qid !== id);
     this.downloads.delete(id);
@@ -3672,6 +3692,12 @@ class DownloadManager extends EventEmitter {
       }
 
       this._persistDownloads(true);
+      // The siblings are 'queued' rows: runnable, but only _processQueue()
+      // starts them. Without this kick they waited for the PARENT to finish,
+      // so a multi-file metalink downloaded strictly one file at a time
+      // instead of in parallel. (queueDownload() itself must NOT kick the
+      // queue — the MCP bridge's "start: false" relies on that.)
+      this._processQueue();
       this.emit('download-updated', { ...download });
       return { ok: true };
     } catch (err) {

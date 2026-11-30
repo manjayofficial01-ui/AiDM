@@ -168,15 +168,6 @@ function isMetalinkSource(url, contentType) {
     type === 'text/metalink';
 }
 
-function metalinkRequestOptions(download) {
-  return {
-    maxRedirects: 5,
-    timeoutMs: 15000,
-    headers: download && download.headers ? { ...download.headers } : {},
-    cookies: download && download.cookies,
-  };
-}
-
 module.exports = {
   MAX_DOCUMENT_BYTES,
   MAX_FILES,
@@ -185,5 +176,4 @@ module.exports = {
   isMetalinkSource,
   isSafeHttpUrl,
   parseMetalinkDocument,
-  metalinkRequestOptions,
 };

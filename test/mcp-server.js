@@ -267,17 +267,36 @@ check('a normal host is not blocked', !safety.isBlockedHostName('example.com'));
   const audit = new AuditLog({ file: auditFile });
   audit.append({ tool: 'add_download', level: 'standard', outcome: 'ok', detail: 'https://example.com/a.zip?token=secret' });
   audit.append({ tool: 'remove_download', level: 'full', outcome: 'denied' });
+  audit.append({ tool: 'probe_link', level: 'standard', outcome: 'error', detail: 'failed https://cdn.example/b.zip?token=secret' });
+  audit.append({ tool: 'add_download', level: 'standard', outcome: 'error', detail: { error: 'https://cdn.example/c.zip?token=secret' } });
   const entries = audit.read(10);
-  eq('two entries were written', entries.length, 2);
+  eq('four entries were written', entries.length, 4);
   eq('the tool is recorded', entries[0].tool, 'add_download');
   check('the secret in the query string is redacted',
     !String(entries[0].detail).includes('secret'), entries[0].detail);
   check('the parameter name is kept',
     String(entries[0].detail).includes('token'), entries[0].detail);
   eq('a refusal is recorded', entries[1].outcome, 'denied');
+  check('a URL embedded in an error message is redacted in the log',
+    !String(entries[2].detail).includes('secret'), entries[2].detail);
+  check('a URL inside an OBJECT detail is redacted in the log too',
+    !String(entries[3].detail).includes('secret'), entries[3].detail);
   check('the log file exists', fs.existsSync(auditFile));
   eq('redactUrl keeps the path', redactUrl('https://example.com/a/b.zip?x=1&y=2'),
     'https://example.com/a/b.zip?x&y=REDACTED');
+  // A URL INSIDE a message is just as secret as one that IS the message:
+  // the bridge audits `err.message`, and an error like "failed <signed url>"
+  // used to land in the audit log with the token in cleartext.
+  check('a URL embedded in a message is redacted too',
+    !redactUrl('failed https://cdn.example/f.zip?token=SECRET123').includes('SECRET123'),
+    redactUrl('failed https://cdn.example/f.zip?token=SECRET123'));
+  check('the surrounding words survive the redaction',
+    redactUrl('failed https://cdn.example/f.zip?token=SECRET123').startsWith('failed '),
+    redactUrl('failed https://cdn.example/f.zip?token=SECRET123'));
+  check('an unparseable url does not loop or throw',
+    redactUrl('https://[bad') === 'https://[bad', redactUrl('https://[bad'));
+  check('a URL without a query is untouched',
+    redactUrl('https://example.com/a/b.zip') === 'https://example.com/a/b.zip');
 
   // ── 9. The bridge ──────────────────────────────────────────────────────────
 

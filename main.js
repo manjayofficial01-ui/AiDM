@@ -12,6 +12,7 @@ const { Scheduler, parseSpeedRules, speedLimitAt, validateSchedule } = require('
 const cli = require('./src/cli');
 const { KeepAwake, countActiveTransfers } = require('./src/keep-awake');
 const { isAllowedSavePath } = require('./src/save-paths');
+const { isOwnedPath } = require('./src/owned-paths');
 const { sanitizeImportedSettings } = require('./src/settings-import');
 const { publicSettings } = require('./src/settings-view');
 const { pairExtension } = require('./src/extension-pairing');
@@ -900,44 +901,27 @@ ipcMain.handle('get-transfer-health', async (event, id) => {
  * recorded download's file, a location inside a configured save/category
  * folder, or AiDM's own yt-dlp log folder. Existence alone would let a
  * compromised renderer open ANY path on disk.
+ *
+ * The decision itself lives in src/owned-paths.js — pure and unit-tested —
+ * so the containment rules can be exercised against real symlinks and
+ * junctions. It resolves every path through realpath: a purely lexical
+ * check (path.resolve) let a junction planted inside a download folder
+ * escape the save root.
  */
 function isAiOwnedPath(p) {
-  if (!p || typeof p !== 'string') return false;
-  if (p.includes('\0')) return false;
-  let abs;
+  const downloads = [];
+  const roots = [];
   try {
-    abs = path.resolve(p);
-  } catch {
-    return false;
-  }
-  try {
-    if (!fs.existsSync(abs)) return false;
-  } catch {
-    return false;
-  }
-  // Exact match on any recorded download's file (the common case).
-  try {
-    for (const d of downloadManager.downloads.values()) {
-      if (d.filepath && path.resolve(d.filepath) === abs) return true;
-      if (d.savePath && path.resolve(d.savePath) === abs) return true;
-    }
+    for (const d of downloadManager.downloads.values()) downloads.push(d);
   } catch {}
-  // Or inside a configured save location (default + per-category).
-  const roots = new Set();
   try {
-    if (downloadManager.settings.defaultSavePath) roots.add(path.resolve(downloadManager.settings.defaultSavePath));
+    if (downloadManager.settings.defaultSavePath) roots.push(downloadManager.settings.defaultSavePath);
     const cp = downloadManager.settings.categoryPaths || {};
-    Object.values(cp).forEach(v => { if (v) roots.add(path.resolve(v)); });
+    Object.values(cp).forEach(v => { if (v) roots.push(v); });
   } catch {}
-  for (const root of roots) {
-    if (abs === root || abs.startsWith(root + path.sep)) return true;
-  }
-  // AiDM's own yt-dlp log folder.
-  try {
-    const logDir = path.resolve(youtubeLogDir());
-    if (abs.startsWith(logDir + path.sep)) return true;
-  } catch {}
-  return false;
+  let logDir = null;
+  try { logDir = youtubeLogDir(); } catch {}
+  return isOwnedPath(p, { downloads, roots, logDir });
 }
 
 ipcMain.handle('open-file', async (event, { filePath }) => {
@@ -1168,7 +1152,11 @@ ipcMain.handle('open-external', async (event, raw) => {
   }
   if (parsed.protocol !== 'https:') return false;
   if (parsed.hostname.toLowerCase() !== ALLOWED_EXTERNAL_HOST) return false;
-  if (!parsed.pathname.startsWith(ALLOWED_EXTERNAL_PATH_PREFIX)) return false;
+  // The path must be the allowed repo itself or something INSIDE it. A bare
+  // startsWith also accepted "/manjayofficial01-ui/AiDM-evil" — a different
+  // repository whose name merely extends the allowed one.
+  if (parsed.pathname !== ALLOWED_EXTERNAL_PATH_PREFIX &&
+      !parsed.pathname.startsWith(ALLOWED_EXTERNAL_PATH_PREFIX + '/')) return false;
   try {
     await shell.openExternal(parsed.toString());
     return true;

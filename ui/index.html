@@ -3,19 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- Apply the saved theme before first paint so a light/auto user never sees a dark flash. -->
-  <script>
-    (function () {
-      try {
-        var saved = localStorage.getItem('aidm-theme');
-        if (saved !== 'light' && saved !== 'dark' && saved !== 'auto') return;
-        var resolved = saved === 'auto'
-          ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-          : saved;
-        document.documentElement.setAttribute('data-theme', resolved);
-      } catch (e) { /* storage may be unavailable; the default theme stays */ }
-    })();
-  </script>
+  <!--
+    Content-Security-Policy. The renderer is sandboxed with a preload bridge,
+    so an injected script would reach readClipboard / deleteFileFromDisk /
+    openExternal. No remote origins are needed here: the only network call is
+    the loopback status probe (connect-src), and every asset is local.
+    'unsafe-inline' is limited to style attributes, which the app uses for
+    dynamic widths and colours.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; base-uri 'none'; object-src 'none'; form-action 'none';">
+  <!-- Apply the saved theme before first paint so a light/auto user never sees a dark flash.
+       External (not inline) so the CSP above can stay free of 'unsafe-inline'. -->
+  <script src="theme-boot.js"></script>
   <title>AiDM - Download Manager</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -118,8 +117,7 @@
         <span class="status-value" id="active-count">0</span>
       </div>
       <button type="button" id="pending-chip" class="pending-chip" style="display:none"
-              title="These downloads are waiting for a folder choice - click to review them"
-              onclick="document.querySelector('.sidebar-item[data-category=pending]').click()"></button>
+              title="These downloads are waiting for a folder choice - click to review them"></button>
     </div>
     <div class="toolbar-group">
       <button class="tool-btn" id="btn-ai-assistant" title="AI Assistant (TokenHarbor)" aria-label="AI Assistant (TokenHarbor)"><span class="btn-icon"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><use href="#i-sparkles"></use></svg></span></button>

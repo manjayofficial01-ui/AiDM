@@ -968,9 +968,13 @@ function rowMapSig(dl) {
 
 /** Live adaptive-connection chip: active workers / target (FluxDown-style). */
 function connChipHtml(dl) {
-  const live = dl.connections != null ? dl.connections : '—';
-  const target = dl.targetConnections != null ? '/' + dl.targetConnections : '';
-  return `<span class="conn-chip" title="Adaptive connections (live / target)">${live}${target}×</span>`;
+  // Coerced to a number before it reaches the markup: these values cross the
+  // IPC boundary, and the chip is built with a template literal.
+  const live = Number(dl.connections);
+  const target = Number(dl.targetConnections);
+  const liveText = Number.isFinite(live) ? String(live) : '—';
+  const targetText = Number.isFinite(target) && target > 0 ? '/' + target : '';
+  return `<span class="conn-chip" title="Adaptive connections (live / target)">${liveText}${targetText}×</span>`;
 }
 
 /**
@@ -1173,13 +1177,6 @@ function applyLocalPriority(id, priority) {
   const dl = downloads.find((d) => d.id === id);
   if (!dl) return;
   dl.priority = priority;
-  renderDownloads();
-}
-
-function updateLocalRow(id, fields) {
-  const dl = downloads.find((d) => d.id === id);
-  if (!dl) return;
-  Object.assign(dl, fields);
   renderDownloads();
 }
 
@@ -1906,6 +1903,9 @@ function setupIPCListeners() {
   onIpc('onDownloadRemoved', (data) => {
     downloadsGeneration++;
     downloads = downloads.filter(d => d.id !== data.id);
+    // The flourish marker outlived the row otherwise: completionFxIds only
+    // shrank on a resume, so every finished download left an entry behind.
+    completionFxIds.delete(data.id);
     renderDownloads();
     updateStats();
   });
@@ -2029,6 +2029,15 @@ function setupEventListeners() {
   if (clearCompletedBtn) clearCompletedBtn.addEventListener('click', clearCompleted);
   document.getElementById('btn-settings').addEventListener('click', showSettingsModal);
   document.getElementById('btn-scheduler').addEventListener('click', showSchedulerModal);
+  // The pending chip used to carry an inline onclick, which the renderer's
+  // Content-Security-Policy (script-src 'self') forbids. Bind it here.
+  const pendingChip = document.getElementById('pending-chip');
+  if (pendingChip) {
+    pendingChip.addEventListener('click', () => {
+      const item = document.querySelector('.sidebar-item[data-category=pending]');
+      if (item) item.click();
+    });
+  }
   const grabBtn = document.getElementById('btn-grab-site');
   if (grabBtn) grabBtn.addEventListener('click', showGrabModal);
   // Site-grabber overlay controls.

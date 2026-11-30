@@ -65,6 +65,23 @@ async function main() {
   check('wrong piece digest length is rejected', normalizePieceManifest({ algorithm: 'sha256', pieceLengthBytes: 1024, hashes: ['abc'] }) === null);
   check('manifest count cannot disagree with total size', normalizePieceManifest(pieces, total + 1) === null);
 
+  // A manifest that does not cover the whole file cannot be checked at all.
+  // Reporting that as a pass would be a false integrity claim: the file would
+  // be finalized as "verified" while not a single byte had been hashed.
+  const shortManifest = {
+    algorithm: 'sha256',
+    pieceLengthBytes: pieceLength,
+    hashes: [sha256(clean.subarray(0, pieceLength))],
+  };
+  const shortResult = await verifyPieceRanges(validPath, shortManifest, total);
+  check('a manifest that covers only part of the file is not a pass',
+    !shortResult.ok && shortResult.badPieces.length > 0, JSON.stringify(shortResult));
+
+  const longManifest = { ...pieces, hashes: [...pieces.hashes, sha256(clean.subarray(0, 16))] };
+  const longResult = await verifyPieceRanges(validPath, longManifest, total);
+  check('a manifest with more hashes than the file needs is not a pass',
+    !longResult.ok, JSON.stringify(longResult));
+
   let downloadAttempts = 0;
   const server = http.createServer((req, res) => {
     const range = req.headers.range;
@@ -101,6 +118,30 @@ async function main() {
     check('piece mismatch triggers targeted re-download', state === 'completed' && downloadAttempts >= 2, `state=${state}, attempts=${downloadAttempts}`);
     check('repair telemetry counts one piece-repair pass', telemetry.pieceRepairs === 1, `repairs=${telemetry.pieceRepairs}`);
     check('repaired output is byte-correct', output.equals(clean), `${output.length} B`);
+
+    // The server now hands out a CLEAN body, but the manifest still does not
+    // cover it — the task must fail rather than finalize an unverified file.
+    let manifestFailure = null;
+    const badTask = new DownloadTask({
+      url: `http://127.0.0.1:${server.address().port}/bad-manifest.bin`,
+      directory,
+      filename: 'bad-manifest.bin',
+      pieces: shortManifest,
+      maxConnections: 1,
+      initialConnections: 1,
+      adaptiveConnections: false,
+      minSplitSize: 1024 * 1024,
+      onConflict: 'overwrite',
+    });
+    badTask.on('failed', (e) => { manifestFailure = e; });
+    const badState = await badTask.start();
+    check('a task whose manifest does not cover the file fails instead of completing',
+      badState === 'failed', `state=${badState}`);
+    check('the failure names the manifest, not a piece',
+      manifestFailure && /manifest/i.test(manifestFailure.message),
+      manifestFailure && manifestFailure.message);
+    check('no final file is written for an unverifiable download',
+      !fs.existsSync(path.join(directory, 'bad-manifest.bin')));
   } finally {
     if (server.closeAllConnections) server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

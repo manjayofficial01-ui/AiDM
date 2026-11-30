@@ -92,8 +92,17 @@ check('AI Test checks the draft without persisting it', () => {
 
 console.log('\n── 4. Craft ──');
 check('saved theme is applied before first paint', () => {
+  // The theme bootstrap lives in its OWN file now: the renderer carries a
+  // Content-Security-Policy without 'unsafe-inline', so an inline script
+  // would be blocked. The property that matters is unchanged — a
+  // parser-blocking <script src> in <head> still runs before the body is
+  // painted, so a light/auto user never sees a dark flash.
   const head = html.slice(0, html.indexOf('</head>'));
-  assert(/localStorage\.getItem\('aidm-theme'\)/.test(head), 'no pre-paint theme script');
+  assert(/<script src="theme-boot\.js"><\/script>/.test(head), 'no pre-paint theme script in <head>');
+  assert(!/<script src="theme-boot\.js"[^>]*(defer|async)/.test(head),
+    'theme script must stay parser-blocking to run before first paint');
+  const boot = read('ui', 'theme-boot.js');
+  assert(/localStorage\.getItem\('aidm-theme'\)/.test(boot), 'theme-boot.js does not read the saved theme');
 });
 check('context menu danger item has valid markup', () => {
   assert(!/class="ctx-item" danger"/.test(html), 'malformed attribute still present');

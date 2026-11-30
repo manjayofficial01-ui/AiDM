@@ -82,7 +82,12 @@ async function runSegmentWorker(segment, mirror, ctx) {
   const meter = new SpeedMeter(5000);
   let bytes = 0;
   let reader = null;
-  let finished = false;
+  // Bytes actually pulled out of the response body, the length the server
+  // promised for it (uncapped) and whether the stream signalled its end.
+  // Together they say whether the body was fully drained — see the `finally`.
+  let readBytes = 0;
+  let rawBodyLength = null;
+  let bodyEnded = false;
 
   try {
     arm(ctx.connectTimeoutMs, 'Connection');
@@ -101,6 +106,7 @@ async function runSegmentWorker(segment, mirror, ctx) {
       disarm();
     }
 
+    rawBodyLength = contentLengthOf(res);
     const promisedBytes = inspectResponse(res, segment, from, sentIfRange, ctx);
     if (!res.body) throw new DownloadError('NETWORK', 'Empty response body', { retryable: true });
     // Single-use-token flows (Gmail/Drive attachments) never get a probe — the
@@ -123,9 +129,11 @@ async function runSegmentWorker(segment, mirror, ctx) {
       } finally {
         disarm();
       }
-      if (signal.aborted || result.done) break;
+      if (result.done) { bodyEnded = true; break; }
+      if (signal.aborted) break;
       const value = result.value;
       if (!value || value.byteLength === 0) continue;
+      readBytes += value.byteLength;
 
       for (const limiter of ctx.limiters) {
         try {
@@ -198,11 +206,18 @@ async function runSegmentWorker(segment, mirror, ctx) {
         retryable: true,
       });
     }
-    finished = true;
     return { bytes, elapsedMs: Date.now() - startedAt, suggestedName: suggestedName || null };
   } finally {
     disarm();
-    if (reader && !finished) reader.cancel().catch(() => {});
+    // The body can be left undrained: the loop stops as soon as the segment is
+    // satisfied, while the server may have sent more than this segment wanted
+    // (the promised length is capped at the segment's end) — and a split can
+    // shrink `segment.end` mid-flight. An undrained body keeps the socket out
+    // of the pool and half-open until the server times it out, so release it
+    // whenever some of it was never read. A body that was read in full is
+    // left alone, so the connection can be reused.
+    const bodyDrained = bodyEnded || (rawBodyLength !== null && readBytes >= rawBodyLength);
+    if (reader && !bodyDrained) reader.cancel().catch(() => {});
   }
 }
 

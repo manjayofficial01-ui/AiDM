@@ -2334,7 +2334,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.action === 'check-connection') {
     initReady.then(() => checkConnection()).then(connected => {
-      sendResponse({ connected, intercepted: interceptedCount, settings });
+      // Only what the popup actually reads. `settings` carried the user's
+      // local download folder paths (categoryPaths) plus the excluded-site
+      // list to the extension for no reason.
+      sendResponse({ connected, intercepted: interceptedCount });
     });
     return true;
   }

@@ -15,16 +15,15 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const { makeSelfSignedCert, skipSuite } = require('./_openssl');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aidm-h2-'));
 const KEY = path.join(TMP, 'key.pem');
 const CERT = path.join(TMP, 'cert.pem');
-execFileSync('openssl', [
-  'req', '-x509', '-newkey', 'rsa:2048', '-keyout', KEY, '-out', CERT,
-  '-days', '1', '-nodes', '-subj', '/CN=localhost',
-  '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
-], { stdio: 'ignore' });
+// OpenSSL may be absent. That is an environment gap, not a product failure:
+// skip loudly instead of throwing ENOENT, which used to abort test/run-all.js
+// at this suite and silently skip the 70 suites after it.
+if (!makeSelfSignedCert(KEY, CERT)) skipSuite('http2-transport');
 
 const http2 = require('http2');
 const { h2fetch, makeH2AwareFetch, closeAllSessions } = require('../src/engine/http2-fetch');

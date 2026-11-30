@@ -60,6 +60,21 @@ function atTime(base, minutes) {
 }
 
 /**
+ * The same wall-clock time, N CALENDAR days later.
+ *
+ * Not `base.getTime() + N * 24 * 3600 * 1000`: across a DST change 24 h of
+ * absolute time is 23 h or 25 h of wall-clock time, so the +24 h form drifts
+ * by an hour and can land on the wrong WEEKDAY entirely. Re-deriving the
+ * date from its calendar fields keeps the local wall clock intact.
+ */
+function addCalendarDays(base, days) {
+  return new Date(
+    base.getFullYear(), base.getMonth(), base.getDate() + days,
+    base.getHours(), base.getMinutes(), base.getSeconds(), base.getMilliseconds()
+  );
+}
+
+/**
  * Next firing time for a schedule strictly after `now`, or null when there
  * is none (disabled, malformed, or a one-shot in the past).
  *
@@ -82,16 +97,17 @@ function computeNextRun(schedule, now) {
   if (schedule.type === 'daily') {
     const today = atTime(nowD, mins);
     if (today.getTime() > nowD.getTime()) return today;
-    const tomorrow = new Date(today.getTime() + 24 * 3600 * 1000);
-    return tomorrow;
+    // Calendar day, not +24h — see addCalendarDays().
+    return atTime(addCalendarDays(nowD, 1), mins);
   }
 
   if (schedule.type === 'weekly') {
     const days = Array.isArray(schedule.days) && schedule.days.length
       ? [...new Set(schedule.days.map(Number).filter(d => d >= 0 && d <= 6))]
       : [0, 1, 2, 3, 4, 5, 6];
-    for (let ahead = 0; ahead < 8; ahead++) {
-      const cand = new Date(nowD.getTime() + ahead * 24 * 3600 * 1000);
+    // 0..7 covers every weekday of the coming week exactly once.
+    for (let ahead = 0; ahead <= 7; ahead++) {
+      const cand = addCalendarDays(nowD, ahead);
       if (!days.includes(cand.getDay())) continue;
       const at = atTime(cand, mins);
       if (at.getTime() > nowD.getTime()) return at;

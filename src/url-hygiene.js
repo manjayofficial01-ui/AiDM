@@ -186,6 +186,31 @@ function isSingleUseTokenUrl(raw) {
   return hasSingleUseTokenParam(raw);
 }
 
+/** An IPv4 literal (four dotted numeric labels). */
+const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/**
+ * Is this host an IP address (v4 or v6)? Such a host is its own origin and
+ * never shares a registrable domain with a different address.
+ *
+ * A `host:port` pair is not an IP: 'example.com:8080' has one colon and a
+ * non-numeric host part, while '::1' has two.
+ * @param {string} host
+ * @returns {boolean}
+ */
+function isIpLiteral(host) {
+  const h = String(host || '').toLowerCase().trim();
+  if (!h) return false;
+  if (h.startsWith('[')) {
+    const end = h.indexOf(']');
+    return end > 0 && h.slice(1, end).includes(':');
+  }
+  const colons = (h.match(/:/g) || []).length;
+  if (colons >= 2) return true;                       // IPv6, with or without a port
+  if (colons === 1) return IPV4_LITERAL.test(h.slice(0, h.indexOf(':')));
+  return IPV4_LITERAL.test(h);
+}
+
 /**
  * True when hostA and hostB share the same registrable domain (e.g.
  * members.example.com and cdn.example.com share example.com).
@@ -199,8 +224,21 @@ function isSingleUseTokenUrl(raw) {
  */
 function isSameRegistrableDomain(hostA, hostB) {
   if (!hostA || !hostB) return false;
-  const a = String(hostA).toLowerCase().replace(/:\d+$/, '');
-  const b = String(hostB).toLowerCase().replace(/:\d+$/, '');
+  const rawA = String(hostA).toLowerCase();
+  const rawB = String(hostB).toLowerCase();
+  if (rawA === rawB) return true;
+  // An IP address is its OWN origin — there is no registrable domain to
+  // share. The label logic below would have matched '172.16.0.1' with
+  // '192.168.0.1' (both reduce to the root '0.1') and '1.2.3.4' with
+  // '11.2.3.4' (root '3.4'), forwarding the session cookie to a host that
+  // has nothing to do with the one it was captured for. Only an EXACT
+  // match counts, and that was already returned above.
+  //
+  // This runs BEFORE the port is stripped: the strip pattern (:\d+$) would
+  // otherwise turn '::1' and '::2' into the same '::'.
+  if (isIpLiteral(rawA) || isIpLiteral(rawB)) return false;
+  const a = rawA.replace(/:\d+$/, '');
+  const b = rawB.replace(/:\d+$/, '');
   if (a === b) return true;
   // googleusercontent.com is an isolated sandbox; never consider it same domain as google.com
   if (/(^|\.)googleusercontent\.com$/i.test(a) !== /(^|\.)googleusercontent\.com$/i.test(b)) {

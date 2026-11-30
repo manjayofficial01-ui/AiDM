@@ -452,8 +452,12 @@ class BridgeServer {
       case 'cancel_download': {
         const row = this._findRow(String(args.id || ''));
         if (!row) throw Object.assign(new Error('No download with that id.'), { code: 'not-found' });
+        // Cancel discards a partial download's data — the HTTP engine deletes
+        // the .part and the torrent engine destroys the chunk store. Only a
+        // finished row keeps its files. Report what actually happened.
+        const filesKept = row.status === 'completed';
         manager.cancelDownload(row.id);
-        return { cancelled: true, id: row.id, filesKept: true };
+        return { cancelled: true, id: row.id, filesKept };
       }
       case 'start_queue': {
         manager.startQueue();

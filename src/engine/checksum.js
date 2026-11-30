@@ -214,10 +214,37 @@ function normalizePieceManifest(raw, totalSize = null) {
   return { algorithm, pieceLengthBytes, hashes };
 }
 
+/**
+ * Verify a downloaded file against a server-supplied piece manifest.
+ *
+ * The manifest has to cover the WHOLE file: `ceil(size / pieceLengthBytes)`
+ * hashes. When it does not, not a single byte can be hashed, so the file must
+ * NOT come back as "verified" — a silent pass would finalize a file whose
+ * integrity was never established.
+ *
+ * @param {string} path
+ * @param {{algorithm?: string, pieceLengthBytes?: number, hashes?: string[]}|null} manifest
+ * @param {number} totalSize
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{ok: boolean, badPieces: object[], algorithm?: string|null, skipped?: boolean}>}
+ */
 async function verifyPieceRanges(path, manifest, totalSize, signal) {
-  const pieces = normalizePieceManifest(manifest, totalSize);
   const size = Math.floor(Number(totalSize) || 0);
-  if (!pieces || !Number.isFinite(size) || size <= 0) return { ok: true, badPieces: [] };
+  if (!Number.isFinite(size) || size <= 0) return { ok: true, badPieces: [], skipped: true };
+  if (!manifest || !Array.isArray(manifest.hashes) || manifest.hashes.length === 0) {
+    // No manifest at all — there is nothing to check and nothing to claim.
+    return { ok: true, badPieces: [], skipped: true };
+  }
+  const pieces = normalizePieceManifest(manifest, size);
+  if (!pieces) {
+    // The manifest is malformed or does not cover the whole file. Nothing was
+    // hashed, so the honest answer is "not verified", never "verified".
+    return {
+      ok: false,
+      badPieces: [{ index: -1, start: 0, end: size - 1, size, reason: 'manifest-mismatch' }],
+      algorithm: String(manifest.algorithm || '').toLowerCase() || null,
+    };
+  }
   const handle = await open(path, 'r');
   const badPieces = [];
   try {

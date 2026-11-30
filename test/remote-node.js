@@ -90,6 +90,18 @@ check('denied and expired codes never issue tokens', () => {
   advance(6 * 60 * 1000);
   if (access.exchange(expired).error !== 'unknown-or-expired-code') throw new Error('expiry ignored');
 });
+check('revoking remote access also kills an outstanding pairing request', () => {
+  const { access } = fixedAccess();
+  // A client asked for a code; the native approval dialog is still open.
+  const issued = access.requestCode();
+  // The user revokes every remote token in Settings › Trust.
+  access.revokeAll();
+  // The stale dialog is answered "Allow" afterwards.
+  access.setDecision(issued.code, true);
+  // The waiting client must NOT get a token: the revoke already happened.
+  if (access.exchange(issued.code).token) throw new Error('a revoked pairing request still issued a token');
+  if (access.status().pendingCodes !== 0) throw new Error('a revoked code is still pending');
+});
 
 console.log('\n── 2. HTTP enforcement ──');
 check('device code + token only unlock queue endpoints', async () => {

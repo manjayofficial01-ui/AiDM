@@ -37,4 +37,4 @@ function isAllowedSavePath(settings, candidate, approvedFolders = []) {
   });
 }
 
-module.exports = { isAllowedSavePath };
+module.exports = { isAllowedSavePath, canonicalSavePath };

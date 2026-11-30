@@ -62,7 +62,8 @@ class BandwidthWatch extends EventEmitter {
       return;
     }
     let buffer = '';
-    this.child.stdout.on('data', (chunk) => {
+    const child = this.child;
+    child.stdout.on('data', (chunk) => {
       buffer += chunk.toString();
       let nl;
       while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -80,9 +81,14 @@ class BandwidthWatch extends EventEmitter {
       this.stopped = true;
       this.emit('unavailable', (err && err.message) || 'typeperf failed');
     };
-    this.child.stderr?.on('data', () => { /* counter-installed chatter; keep */ });
-    this.child.on('error', fail);
-    this.child.on('exit', (code) => {
+    child.stderr?.on('data', () => { /* counter-installed chatter; keep */ });
+    child.on('error', fail);
+    child.on('exit', (code) => {
+      // Only THIS child's exit matters. stop() kills the child but the exit
+      // event lands asynchronously: if a start() slipped in between, the stale
+      // exit would mark the NEW watch unavailable — killing app-aware
+      // bandwidth for the rest of the session while its child kept running.
+      if (child !== this.child) return;
       if (!this.stopped) fail(new Error(`typeperf exited early (code ${code})`));
     });
   }

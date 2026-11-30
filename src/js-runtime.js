@@ -216,11 +216,6 @@ function jsRuntimeArgs(rt) {
   return ['--js-runtimes', rt.runtime + ':' + rt.path];
 }
 
-/** Sync peek at the last detection result (never triggers a probe). */
-function cachedJsRuntime() {
-  return cache || null;
-}
-
 /** Human-readable status for Settings. */
 function describeJsRuntime(rt) {
   if (!rt) return 'Not found — YouTube extraction runs in a degraded (no-JS) mode.';
@@ -235,7 +230,6 @@ function installDir() {
 module.exports = {
   SUPPORTED,
   detectJsRuntime,
-  cachedJsRuntime,
   jsRuntimeArgs,
   describeJsRuntime,
   inferRuntime,

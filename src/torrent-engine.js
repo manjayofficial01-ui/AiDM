@@ -166,6 +166,11 @@ class TorrentEngine extends EventEmitter {
     if (existing && existing.torrent && !existing.torrent.destroyed) {
       existing.download = download;
       this._wire(existing);
+      // Re-attaching must also lift a pause. The manager's resume path
+      // re-enters start(), and without this the swarm stayed paused forever
+      // while the row claimed "Downloading" at 0 B/s. resume() is idempotent
+      // (paused = false; _drain()), so this is safe on a running torrent too.
+      try { existing.torrent.resume(); } catch (e) { /* already running */ }
       return;
     }
 

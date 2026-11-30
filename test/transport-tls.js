@@ -3,7 +3,7 @@
 const fs = require('fs');
 const https = require('https');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { makeSelfSignedCert, skipSuite } = require('./_openssl');
 const { robustFetch, DownloadEngine } = require('../src/download-engine');
 const { destroyAgents } = require('../src/engine/agents');
 const { connectToProxyServer, parseProxyUrl } = require('../src/engine/proxy');
@@ -44,11 +44,9 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(WORKSPACE_TMP, 'transport-tls-'));
   const keyPath = path.join(tmp, 'key.pem');
   const certPath = path.join(tmp, 'cert.pem');
-  execFileSync('openssl', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-keyout', keyPath, '-out', certPath,
-    '-days', '1', '-nodes', '-subj', '/CN=localhost',
-    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
-  ], { stdio: 'ignore' });
+  // OpenSSL may be absent: skip loudly rather than throwing ENOENT, which
+  // used to abort test/run-all.js and silently skip every later suite.
+  if (!makeSelfSignedCert(keyPath, certPath)) skipSuite('transport-tls');
 
   const requests = [];
   const server = https.createServer(

@@ -28,6 +28,51 @@ const MAX_BYTES = 1024 * 1024;
 const KEEP_ROTATIONS = 3;
 
 /**
+ * Redact the query string of ONE url: the parameter NAMES stay (they are
+ * useful), the VALUES go (they are often tokens). A url that cannot be
+ * parsed is returned unchanged — this helper never recurses.
+ * @param {string} url
+ * @returns {string}
+ */
+function redactOneUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (e) {
+    return url;
+  }
+  if (!parsed.search) return sanitizeText(parsed.toString(), 300);
+  const names = [];
+  for (const part of parsed.search.replace(/^\?/, '').split('&')) {
+    if (!part) continue;
+    const name = part.split('=')[0];
+    if (name && !names.includes(name)) names.push(name);
+  }
+  const suffix = names.length ? `?${names.join('&')}=REDACTED` : '';
+  return sanitizeText(`${parsed.origin}${parsed.pathname}${suffix}`, 300);
+}
+
+/** A URL inside free text. */
+const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>`]+/gi;
+
+/**
+ * Redact every URL embedded in free text. The surrounding words stay — only
+ * the query values of the URLs inside the text go.
+ * @param {string} text
+ * @returns {string}
+ */
+function redactEmbeddedUrls(text) {
+  return String(text == null ? '' : text).replace(URL_IN_TEXT, (match) => {
+    // Trailing punctuation belongs to the sentence, not to the URL.
+    const split = match.match(/^(.*?)([)\]}'",.;:!?]*)$/);
+    const url = split ? split[1] : match;
+    const tail = split ? split[2] : '';
+    if (!url) return match;
+    return redactOneUrl(url) + tail;
+  });
+}
+
+/**
  * Redact the query string of a URL: the parameter NAMES stay (they are
  * useful), the VALUES go (they are often tokens).
  * @param {unknown} raw
@@ -40,17 +85,11 @@ function redactUrl(raw) {
   try {
     parsed = new URL(text);
   } catch (e) {
-    return sanitizeText(text, 200);
+    // Not a bare URL — but it may still CONTAIN one: an error message like
+    // "failed https://host/x?token=SECRET" kept the secret in cleartext.
+    return redactEmbeddedUrls(text);
   }
-  if (!parsed.search) return sanitizeText(parsed.toString(), 300);
-  const names = [];
-  for (const part of parsed.search.replace(/^\?/, '').split('&')) {
-    if (!part) continue;
-    const name = part.split('=')[0];
-    if (name && !names.includes(name)) names.push(name);
-  }
-  const suffix = names.length ? `?${names.join('&')}=REDACTED` : '';
-  return sanitizeText(`${parsed.origin}${parsed.pathname}${suffix}`, 300);
+  return redactOneUrl(text);
 }
 
 /**
@@ -124,7 +163,9 @@ class AuditLog {
     if (detail == null) return '';
     if (typeof detail === 'string') return redactUrl(detail);
     try {
-      return sanitizeText(JSON.stringify(detail), 300);
+      // An object detail is stringified — and it can carry the same signed
+      // URLs a message can, so it gets the same redaction.
+      return redactEmbeddedUrls(sanitizeText(JSON.stringify(detail), 300));
     } catch (e) {
       return '';
     }
@@ -153,4 +194,4 @@ class AuditLog {
   }
 }
 
-module.exports = { AuditLog, redactUrl, MAX_BYTES, KEEP_ROTATIONS };
+module.exports = { AuditLog, redactUrl, redactEmbeddedUrls, MAX_BYTES, KEEP_ROTATIONS };

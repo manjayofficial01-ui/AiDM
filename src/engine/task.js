@@ -821,6 +821,15 @@ class DownloadTask extends EventEmitter {
     if (this.config.pieces && expected > 0) {
       this.setState('verifying');
       const verification = await verifyPieceRanges(partPath, this.config.pieces, expected, this.runAbort?.signal);
+      if (!verification.ok && verification.badPieces.some((piece) => piece.reason === 'manifest-mismatch')) {
+        // The server's manifest does not cover the file, so not one byte could
+        // be hashed. Re-downloading cannot repair a broken manifest — report it
+        // instead of finalizing a file whose integrity was never established.
+        throw new DownloadError(
+          'CHECKSUM_MISMATCH',
+          "The server's piece manifest does not cover the whole file — its integrity could not be verified",
+        );
+      }
       this.metrics.badPieceCount = verification.badPieces.length;
       if (!verification.ok) {
         if (this.config.pieceRepair && this.metrics.pieceRepairs < MAX_PIECE_REPAIRS) {
