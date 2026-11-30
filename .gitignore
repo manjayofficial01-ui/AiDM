@@ -16,6 +16,7 @@ dist8/
 dist9/
 dist10/
 dist11/
+dist12/
 
 # Local environment / secrets
 .env

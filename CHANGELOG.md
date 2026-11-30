@@ -3,7 +3,7 @@
 All releases, newest first. The README describes what AiDM *is*; this file
 records what changed in each version.
 
-## Unreleased — Bug-hunt fixes
+## What's New in v6.1.1 — Bug-hunt fixes: 20 defects, all fixed
 
 **Fixed — a paused torrent never resumed.** Pausing a magnet paused the swarm
 and set the row to *Paused*, but resuming re-entered `TorrentEngine.start()`,
