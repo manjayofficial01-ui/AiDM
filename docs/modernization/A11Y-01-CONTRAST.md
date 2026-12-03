@@ -1,7 +1,8 @@
 # A11Y-01 — WCAG AA contrast close-out (2026-12-04)
 
-**Status:** implemented and source-verified. **Not committed, pushed, packaged,
-or installed.** Baseline revision: `00353e7` (v6.1.1), clean working tree.
+**Status:** implemented, source-verified and committed as `75be5ed` on
+`a11y/2026-12-04-contrast`. **Not pushed, packaged, or installed.** Baseline
+revision: `00353e7` (v6.1.1), clean working tree.
 
 ## Scope and acceptance IDs
 

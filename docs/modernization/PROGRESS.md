@@ -385,6 +385,6 @@ with Tab → Arrow keys. No commit or push has been made — the branch
   clean. Evidence and exact ratios: `docs/modernization/A11Y-01-CONTRAST.md`.
 - Buckets: completed and source-verified A11Y-01a…d; completed but unverified in
   live Chromium, screen reader, installed app or installer; no blocker.
-- **No commit, push, version bump or installer was produced in this cycle.**
-  Next reversible action: user approval to commit on a dedicated branch, then a
-  separate decision on push/release.
+- Committed as `75be5ed` on `a11y/2026-12-04-contrast`; no push, version bump
+  or installer. Next decision: whether to publish the branch, then a separate
+  release decision.
