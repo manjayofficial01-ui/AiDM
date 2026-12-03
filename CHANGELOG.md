@@ -3,6 +3,21 @@
 All releases, newest first. The README describes what AiDM *is*; this file
 records what changed in each version.
 
+## What's New in v6.1.2 — WCAG AA contrast close-out
+
+**Fixed — small text and status badges could drop below WCAG AA.** On selected
+and hovered rows, over the body's accent glow, and under two opacity-dimmed
+rules, several light and dark tokens fell under 4.5:1 — in the dark theme a
+muted label measured 3.80:1 and a danger badge 4.10:1. Both themes were
+retuned without changing either brand hue: the light accent/success/error,
+muted, fresh and pending ramps and the dark muted/error/pending ramps are
+deeper or lighter as needed; the artificial dimming on guessed dimensions and
+quality flags was removed. Badge tints, row overlays and progress gradients
+follow their tokens. A new CSS-derived contract (`test/ui-contrast.js`, 11
+checks) now measures every reachable surface in both themes and pins the
+chosen values, so a future drift fails the suite. Full suite: **127/127**.
+Details and exact ratios: `docs/modernization/A11Y-01-CONTRAST.md`.
+
 ## What's New in v6.1.1 — Bug-hunt fixes: 20 defects, all fixed
 
 **Fixed — a paused torrent never resumed.** Pausing a magnet paused the swarm
