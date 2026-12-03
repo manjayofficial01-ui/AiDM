@@ -16,21 +16,21 @@
   --accent-soft: #8EE5A1;
   --accent-glow: rgba(42, 219, 92, .28);
   --accent-dark: #1FA04A;
-  /* Qoder dark status ramp (#FF6B70 danger, #FAAD14 warning, #FA8125 pending,
+  /* Qoder dark status ramp (#FF7F84 danger, #FAAD14 warning, #FF9438 pending,
      #8CCAA5 success). Bright fills need near-black ink, not white. */
   --success: #8CCAA5;
   --success-rgb: 140, 202, 165;
   --warning: #FAAD14;
   --warning-rgb: 250, 173, 20;
-  --error: #FF6B70;
-  --error-rgb: 255, 107, 112;
+  --error: #FF7F84;
+  --error-rgb: 255, 127, 132;
   --on-accent: #080807;
   --on-danger: #080807;
   --text-primary: #EEEEEB;
   --text-secondary: #B4B4AC;
-  /* 5.76:1 on the canvas, 5.43:1 on a surface, 4.80:1 on an elevated panel
-     (was 4.70 / 4.43 / 3.92 — below 4.5:1 on two of the three). */
-  --text-muted: #8A8A82;
+  /* Worst reachable surface is a selected row on an elevated panel:
+     4.78:1 (was 3.80:1). See test/ui-contrast.js (A11Y-01). */
+  --text-muted: #9C9C94;
   --border: #292926;
   --border-light: #3B3A35;
   /* 3.06:1 against the canvas — the pending segment track must be visible
@@ -60,8 +60,8 @@
   --state-warning-bg: rgba(250, 173, 20, .12);
   --state-warning-border: rgba(250, 173, 20, .32);
   --state-danger: var(--error);
-  --state-danger-bg: rgba(255, 107, 112, .12);
-  --state-danger-border: rgba(255, 107, 112, .32);
+  --state-danger-bg: rgba(255, 127, 132, .12);
+  --state-danger-border: rgba(255, 127, 132, .32);
   --state-info: var(--accent-soft);
   --state-info-bg: rgba(42, 219, 92, .14);
   --state-info-border: rgba(42, 219, 92, .32);
@@ -71,9 +71,9 @@
   --state-fresh: #C3A0DF;
   --state-fresh-bg: rgba(195, 160, 223, .13);
   --state-fresh-border: rgba(195, 160, 223, .32);
-  --state-pending: #FA8125;
-  --state-pending-bg: rgba(250, 129, 37, .12);
-  --state-pending-border: rgba(250, 129, 37, .32);
+  --state-pending: #FF9438;
+  --state-pending-bg: rgba(255, 148, 56, .12);
+  --state-pending-border: rgba(255, 148, 56, .32);
   --fresh-rgb: 195, 160, 223;
 
   /* Elevation + focus contract: modals/toasts/controls share one scale. */
@@ -90,63 +90,64 @@ html[data-theme="light"] {
   --bg-surface: #FFFFFF;
   --bg-elevated: #FFFFFF;
   --bg-hover: #E8EFF8;
-  --accent: #2563EB;
-  --accent-rgb: 37, 99, 235;
+  --accent: #1E4FD0;
+  --accent-rgb: 30, 79, 208;
   /* --accent-soft carries TEXT in several rules (status value, sortable
      headers, sidebar counts) — it must clear 4.5:1 on the light canvas, so
      it is a DEEPER blue than --accent, not a lighter one. */
   --accent-soft: #1D4ED8;
-  --accent-glow: rgba(37, 99, 235, .18);
+  --accent-glow: rgba(30, 79, 208, .18);
   --accent-dark: #1E3A8A;
-  --success: #047857;
-  --success-rgb: 4, 120, 87;
+  --success: #065F46;
+  --success-rgb: 6, 95, 70;
   --warning: #92400E;
   --warning-rgb: 146, 64, 14;
-  --error: #B91C1C;
-  --error-rgb: 185, 28, 28;
+  --error: #991B1B;
+  --error-rgb: 153, 27, 27;
   --on-accent: #FFFFFF;
   --on-danger: #FFFFFF;
-  --fresh-rgb: 124, 58, 237;
+  --fresh-rgb: 109, 40, 217;
   --text-primary: #0F1B2D;
   --text-secondary: #33445C;
-  /* 4.91:1 on the canvas, 4.61:1 on the secondary surface (was 4.04 / 3.79). */
-  --text-muted: #5F6E85;
+  /* Worst reachable surface is a selected row on the secondary canvas:
+     4.67:1 (was 4.04:1). See test/ui-contrast.js (A11Y-01). */
+  --text-muted: #55637A;
   --border: #D5DEEB;
   --border-light: #BCC9DB;
   /* 3.19:1 against the canvas — the pending segment track must be visible
      (WCAG 1.4.11 needs 3:1 for a meaningful graphic). */
   --progress-bg: #7E8DA4;
-  --progress-fill: linear-gradient(90deg, #2563EB, #60A5FA 70%, #93C5FD);
-  --progress-done-fill: linear-gradient(90deg, #047857, var(--success));
+  --progress-fill: linear-gradient(90deg, #1E4FD0, #60A5FA 70%, #93C5FD);
+  --progress-done-fill: linear-gradient(90deg, #065F46, var(--success));
   --shadow: 0 16px 48px rgba(15, 27, 45, .14), 0 0 0 1px rgba(15, 27, 45, .04);
   --glass: rgba(255, 255, 255, .86);
   --glass-border: rgba(15, 27, 45, .06);
   --titlebar-grad: linear-gradient(180deg, #0F1B2D 0%, #16233A 100%);
-  --row-selected: rgba(37, 99, 235, .10);
-  --row-hover: rgba(37, 99, 235, .05);
+  --row-selected: rgba(30, 79, 208, .10);
+  --row-hover: rgba(30, 79, 208, .05);
 
   /* Semantic state contract — light-theme values (same roles, darker ink). */
   --state-success: var(--success);
-  --state-success-bg: rgba(4, 120, 87, .10);
-  --state-success-border: rgba(4, 120, 87, .30);
+  --state-success-bg: rgba(6, 95, 70, .10);
+  --state-success-border: rgba(6, 95, 70, .30);
   --state-warning: var(--warning);
   --state-warning-bg: rgba(146, 64, 14, .10);
   --state-warning-border: rgba(146, 64, 14, .30);
   --state-danger: var(--error);
-  --state-danger-bg: rgba(185, 28, 28, .09);
-  --state-danger-border: rgba(185, 28, 28, .28);
+  --state-danger-bg: rgba(153, 27, 27, .09);
+  --state-danger-border: rgba(153, 27, 27, .28);
   --state-info: var(--accent);
-  --state-info-bg: rgba(37, 99, 235, .09);
-  --state-info-border: rgba(37, 99, 235, .28);
+  --state-info-bg: rgba(30, 79, 208, .09);
+  --state-info-border: rgba(30, 79, 208, .28);
   --state-neutral: var(--text-secondary);
   --state-neutral-bg: rgba(100, 116, 139, .10);
   --state-neutral-border: var(--border-light);
-  --state-fresh: #7C3AED;
-  --state-fresh-bg: rgba(124, 58, 237, .09);
-  --state-fresh-border: rgba(124, 58, 237, .28);
-  --state-pending: #C2410C;
-  --state-pending-bg: rgba(194, 65, 12, .10);
-  --state-pending-border: rgba(194, 65, 12, .30);
+  --state-fresh: #6D28D9;
+  --state-fresh-bg: rgba(109, 40, 217, .09);
+  --state-fresh-border: rgba(109, 40, 217, .28);
+  --state-pending: #9A3412;
+  --state-pending-bg: rgba(154, 52, 18, .10);
+  --state-pending-border: rgba(154, 52, 18, .30);
 
   --elevation-1: 0 1px 2px rgba(15, 27, 45, .08), 0 0 0 1px rgba(15, 27, 45, .04);
   --elevation-2: var(--shadow);
@@ -562,7 +563,7 @@ body.sidebar-collapsed .sidebar-collapse { right: 50%; transform: translateX(50%
   color: var(--text-secondary); white-space: nowrap; cursor: help;
 }
 .dim-readout.proven { font-weight: 650; color: var(--accent-soft); }
-.dim-readout.guessed { color: var(--text-muted); font-style: italic; opacity: .85; }
+.dim-readout.guessed { color: var(--text-muted); font-style: italic; }
 /* Silent file — the download SUCCEEDED, so this is a note, not an error. */
 .audio-missing-badge {
   display: inline-block; margin-left: 4px; padding: 0 5px;
@@ -1243,7 +1244,7 @@ textarea:focus-visible {
 .quality-resolution { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
 .quality-resolution.proven { color: var(--accent-soft); font-family: var(--font-mono); font-weight: 650; }
 .quality-resolution.guessed { font-style: italic; }
-.quality-res-flag { font-style: normal; font-size: 10px; color: var(--text-muted); opacity: .8; }
+.quality-res-flag { font-style: normal; font-size: 10px; color: var(--text-muted); }
 .quality-meta { display: flex; gap: 10px; margin-top: 4px; font-size: 11px; font-family: var(--font-mono); }
 .quality-size { color: var(--success); font-weight: 500; }
 .quality-format { color: var(--warning); }

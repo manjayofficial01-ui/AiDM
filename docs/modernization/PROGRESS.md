@@ -363,3 +363,28 @@ with Tab → Arrow keys. No commit or push has been made — the branch
   small text. Dark has no such gap.
 - **No commit, push, version bump or installer replacement in this cycle.** The
   yt-dlp binary update is the only on-disk change outside this repository.
+
+## Cycle 7 — A11Y-01 contrast close-out (2026-12-04)
+
+- Revalidated the current revision first: clean `main` at `00353e7` (v6.1.1),
+  Node v22.22.2 / npm 10.9.7, **126/126 suites pass** in seven batched calls.
+  A single `test/run-all.js` call stops at suite 85 because the host bulk-delete
+  shim blocks a test's 52-file temp cleanup (threshold 50) — an environment
+  guard, not a product failure.
+- The old "light-theme debt" note above was stale: those three tokens had
+  already been retuned on 2026-11-23. A new CSS-derived contract measured the
+  actually reachable surfaces and found **ten** token/badge combinations
+  (seven light, three dark) plus two opacity-dimmed rules per theme below
+  4.5:1. Scope was expanded from light-only to both themes on explicit user
+  approval. A read-only independent review caught two rules and the body
+  gradient the first contract missed; all were fixed and re-verified.
+- Implemented token/tint adjustments and removed two `opacity` declarations in
+  `ui/styles.css` (brand hues preserved); added `test/ui-contrast.js`:
+  **11/11 checks**, with 4/7 of the original checks failing on the baseline.
+  Final regression: **127/127 suites** in seven batches; `git diff --check`
+  clean. Evidence and exact ratios: `docs/modernization/A11Y-01-CONTRAST.md`.
+- Buckets: completed and source-verified A11Y-01a…d; completed but unverified in
+  live Chromium, screen reader, installed app or installer; no blocker.
+- **No commit, push, version bump or installer was produced in this cycle.**
+  Next reversible action: user approval to commit on a dedicated branch, then a
+  separate decision on push/release.
