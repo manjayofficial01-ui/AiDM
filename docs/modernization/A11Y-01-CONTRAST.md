@@ -1,8 +1,9 @@
 # A11Y-01 — WCAG AA contrast close-out (2026-12-04)
 
-**Status:** implemented, source-verified and committed as `75be5ed` on
-`a11y/2026-12-04-contrast`. **Not pushed, packaged, or installed.** Baseline
-revision: `00353e7` (v6.1.1), clean working tree.
+**Status:** released in **v6.1.2** (`main` at `4f62d80`, tag `v6.1.2`) with the
+NSIS installer attached to the GitHub release. Implementation commits:
+`75be5ed` and `af0195f` on `a11y/2026-12-04-contrast`; version bump `4f62d80`.
+Baseline revision: `00353e7` (v6.1.1).
 
 ## Scope and acceptance IDs
 

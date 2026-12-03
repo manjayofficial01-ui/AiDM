@@ -385,6 +385,10 @@ with Tab → Arrow keys. No commit or push has been made — the branch
   clean. Evidence and exact ratios: `docs/modernization/A11Y-01-CONTRAST.md`.
 - Buckets: completed and source-verified A11Y-01a…d; completed but unverified in
   live Chromium, screen reader, installed app or installer; no blocker.
-- Committed as `75be5ed` on `a11y/2026-12-04-contrast`; no push, version bump
-  or installer. Next decision: whether to publish the branch, then a separate
-  release decision.
+- Released as **v6.1.2**: implementation `75be5ed`/`af0195f` on
+  `a11y/2026-12-04-contrast`, version bump `4f62d80` on `main`. `main` and
+  `modernize/2026-10-28` pushed to `4f62d80`; tag `v6.1.2`; GitHub release with
+  `AiDM-Setup-6.1.2.exe` (150,456,865 B, SHA-256
+  `d45edb213116b1023a435ae340cf6b7add7680530aa369869cdbbcbdbf128121`). The
+  published installer was downloaded back and its checksum matched the local
+  build. The follow-up commit records these facts; the tag stays on `4f62d80`.
