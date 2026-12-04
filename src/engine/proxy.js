@@ -174,6 +174,57 @@ function socksAddressBytes(host) {
 }
 
 /**
+ * Expand an IPv6 literal to its 16 address bytes (RFC 4291 §2.2).
+ *
+ * The old inline `split(':').filter(Boolean)` dropped the empty group that a
+ * `::` stands for, so every COMPRESSED literal produced 2-14 bytes instead of
+ * 16 and fell through to the domain branch. The proxy then received
+ * "2001:db8::1" as a hostname and tried to resolve it via DNS, so IPv6-literal
+ * targets never worked over SOCKS5. Only the fully written-out 8-group form
+ * happened to encode correctly.
+ *
+ * @param {string} host  An IPv6 literal, with or without brackets / %zone.
+ * @returns {Buffer|null} 16 bytes, or null when the literal is unparseable.
+ */
+function ipv6ToBytes(host) {
+  let text = String(host == null ? '' : host).replace(/^\[|\]$/g, '');
+  const zone = text.indexOf('%');
+  if (zone !== -1) text = text.slice(0, zone);
+  if (!net.isIPv6(text)) return null;
+
+  // Rewrite a trailing dotted quad (::ffff:192.168.1.1) as two hex groups so
+  // the group parser below only ever sees hex.
+  const v4 = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(text);
+  if (v4) {
+    const octets = v4[2].split('.').map(Number);
+    if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    text = `${v4[1]}${(((octets[0] << 8) | octets[1]) >>> 0).toString(16)}:` +
+      `${(((octets[2] << 8) | octets[3]) >>> 0).toString(16)}`;
+  }
+
+  const halves = text.split('::');
+  if (halves.length > 2) return null; // "::" may appear at most once
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (missing < 0) return null;
+  const groups = halves.length === 2
+    ? [...left, ...new Array(missing).fill('0'), ...right]
+    : left;
+  if (groups.length !== 8) return null;
+
+  const bytes = Buffer.alloc(16);
+  for (let i = 0; i < 8; i++) {
+    if (!/^[0-9a-fA-F]{1,4}$/.test(groups[i])) return null;
+    const v = parseInt(groups[i], 16);
+    bytes[i * 2] = (v >> 8) & 0xff;
+    bytes[i * 2 + 1] = v & 0xff;
+  }
+  return bytes;
+}
+
+/**
  * SOCKS5 CONNECT (RFC 1928) with optional username/password auth (RFC 1929).
  * socks5 resolves the target locally (IPv4) when possible; socks5h always
  * delegates DNS to the proxy.
@@ -191,13 +242,8 @@ function connectViaSocksProxy(proxy, target, timeoutMs, remoteDns) {
     if (remoteDns) return Promise.resolve(socksAddressBytes(target.host));
     if (net.isIPv4(target.host)) return Promise.resolve(socksAddressBytes(target.host));
     if (net.isIPv6(target.host)) {
-      const bytes = Buffer.from(target.host.split(':').filter(Boolean).flatMap((h) => {
-        const v = parseInt(h, 16);
-        return [(v >> 8) & 0xff, v & 0xff];
-      }));
-      if (bytes.length === 16) {
-        return Promise.resolve({ atyp: 4, bytes });
-      }
+      const bytes = ipv6ToBytes(target.host);
+      if (bytes) return Promise.resolve({ atyp: 4, bytes });
       return Promise.resolve(socksAddressBytes(target.host)); // domain fallback
     }
     return new Promise((res) => {
@@ -309,4 +355,5 @@ module.exports = {
   parseProxyUrl,
   connectViaProxy,
   connectToProxyServer,
+  ipv6ToBytes,
 };

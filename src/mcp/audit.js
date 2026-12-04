@@ -41,7 +41,13 @@ function redactOneUrl(url) {
   } catch (e) {
     return url;
   }
-  if (!parsed.search) return sanitizeText(parsed.toString(), 300);
+  if (!parsed.search) {
+    // URL.toString() keeps user:pass@host. A URL with no query is still a
+    // credential leak if it embeds basic-auth credentials.
+    parsed.username = '';
+    parsed.password = '';
+    return sanitizeText(parsed.toString(), 300);
+  }
   const names = [];
   for (const part of parsed.search.replace(/^\?/, '').split('&')) {
     if (!part) continue;
@@ -53,7 +59,7 @@ function redactOneUrl(url) {
 }
 
 /** A URL inside free text. */
-const URL_IN_TEXT = /\bhttps?:\/\/[^\s"'<>`]+/gi;
+const URL_IN_TEXT = /\b(?:https?|ftp):\/\/[^\s"'<>`]+/gi;
 
 /**
  * Redact every URL embedded in free text. The surrounding words stay — only

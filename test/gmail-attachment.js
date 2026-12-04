@@ -54,6 +54,10 @@ console.log('── 1. URL hygiene (the HTTP 400 root cause) ──');
   check('numeric entity &#38; decoded too', decodeAmpEntities('a?x=1&#38;y=2') === 'a?x=1&y=2');
   check('hex entity &#x26; decoded too', decodeAmpEntities('a?x=1&#x26;y=2') === 'a?x=1&y=2');
   check('double-escaped &amp;amp; handled', decodeAmpEntities('a?x=1&amp;amp;y=2') === 'a?x=1&y=2');
+  // HTML5 entity names are case-insensitive; a chat client may emit &AMP;.
+  check('uppercase &AMP; decoded too',
+    sanitizeEntryUrl('https://x.com/f?a=1&AMP;b=2') === 'https://x.com/f?a=1&b=2',
+    sanitizeEntryUrl('https://x.com/f?a=1&AMP;b=2'));
 
   // Percent-escapes must survive: decoding them would change the wire bytes.
   check('percent-escaped %26 is NOT touched',
@@ -251,6 +255,21 @@ console.log('── 4. Google Drive / Gmail-hosted file resolution ──');
               check('400 still surfaces as HTTP 400', /HTTP 400/.test(e.message), e.message);
               check('400 was not retried in a loop', n400 <= 2, `${n400} attempts`);
             });
+        })
+        .then(() => {
+          // Aborting during the retry backoff must stop the loop, not resume
+          // it with an already-aborted signal for one more request.
+          const ac = new AbortController();
+          let nAbort = 0;
+          const flaky503 = async () => { nAbort++; return stubRes(503); };
+          const p = probeRemote('http://cdn.example/f.pdf', {
+            headers: {}, fetchImpl: flaky503, signal: ac.signal, timeoutMs: 5000,
+          });
+          setTimeout(() => ac.abort(new Error('cancelled')), 20);
+          return p.then(
+            () => check('abort during backoff rejects the probe', false, 'expected rejection'),
+            () => check('abort during backoff stops the retry loop', nAbort === 1, `${nAbort} attempts`),
+          );
         });
     })
     .then(() => {

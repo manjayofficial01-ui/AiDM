@@ -3,7 +3,6 @@
 const {
   normalizePriority,
   priorityWeight,
-  agingRank,
   selectQueued,
   allocateBandwidth,
 } = require('../src/engine/bandwidth-scheduler');

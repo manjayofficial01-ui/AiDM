@@ -11,7 +11,7 @@ const locationDialog = require('./src/location-dialog');
 const { Scheduler, parseSpeedRules, speedLimitAt, validateSchedule } = require('./src/scheduler');
 const cli = require('./src/cli');
 const { KeepAwake, countActiveTransfers } = require('./src/keep-awake');
-const { isAllowedSavePath } = require('./src/save-paths');
+const { isAllowedSavePath, canonicalSavePath } = require('./src/save-paths');
 const { isOwnedPath } = require('./src/owned-paths');
 const { sanitizeImportedSettings } = require('./src/settings-import');
 const { publicSettings } = require('./src/settings-view');
@@ -693,18 +693,24 @@ function fileHostCredentials() {
 function assertAllowedSavePath(savePath, event) {
   const settings = downloadManager ? downloadManager.getSettings() : null;
   const approved = approvedSaveFolders.get(event.sender) || [];
-  if (!isAllowedSavePath(settings, savePath, approved)) {
+  const canonical = canonicalSavePath(savePath);
+  if (!canonical || !isAllowedSavePath(settings, canonical, approved)) {
     throw new Error('savePath is outside the configured AiDM save folders. Use Browse to choose and approve a different folder.');
   }
+  // Return the path that was actually validated. Storing the raw lexical
+  // path let a junction planted after approval redirect the write.
+  return canonical;
 }
 
 function assertAllowedImportPaths(items, event) {
-  if (!Array.isArray(items)) return;
+  if (!Array.isArray(items)) return items;
   for (const item of items) {
     if (item && typeof item === 'object' && item.savePath != null) {
-      assertAllowedSavePath(item.savePath, event);
+      // Keep the array identity the caller passed; only replace the path.
+      item.savePath = assertAllowedSavePath(item.savePath, event);
     }
   }
+  return items;
 }
 
 function assertAllowedSettingsPaths(settings, event) {
@@ -734,7 +740,9 @@ function ipcRow(data) {
 }
 
 ipcMain.handle('add-download', async (event, opts) => {
-  if (opts && opts.savePath != null) assertAllowedSavePath(opts.savePath, event);
+  if (opts && opts.savePath != null) {
+    opts = { ...opts, savePath: assertAllowedSavePath(opts.savePath, event) };
+  }
   // A page URL (e.g. a tweet) is not a file — adding it directly would
   // download HTML. The resolver layer turns it into normalised media variants
   // and the UI shows the normal quality picker instead. Provider support is
@@ -875,8 +883,8 @@ ipcMain.handle('set-torrent-selection', async (event, { id, selection }) => down
 ipcMain.handle('set-torrent-seed-policy', async (event, { id, policy }) => downloadManager.setTorrentSeedPolicy(id, policy));
 
 ipcMain.handle('approve-download', async (event, { id, savePath, filename }) => {
-  assertAllowedSavePath(savePath, event);
-  return ipcRow(downloadManager.approveDownload(id, savePath, filename));
+  const safePath = assertAllowedSavePath(savePath, event);
+  return ipcRow(downloadManager.approveDownload(id, safePath, filename));
 });
 
 ipcMain.handle('reject-download', async (event, { id }) => {
@@ -943,9 +951,11 @@ ipcMain.handle('open-download-log', async (event, { id }) => {
     const dl = downloadManager.downloads.get(String(id || ''));
     const p = dl && dl.ytLogPath;
     if (!p || typeof p !== 'string' || p.includes('\0')) return false;
-    const dir = path.resolve(youtubeLogDir());
-    const abs = path.resolve(p);
-    if (!abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) return false;
+    // Resolve symlinks on both sides: a lexical startsWith let a symlinked
+    // log path point the shell at any file outside AiDM's log folder.
+    const dir = canonicalSavePath(youtubeLogDir());
+    const abs = canonicalSavePath(p);
+    if (!dir || !abs || !abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) return false;
     const opened = await shell.openPath(abs);
     return !opened; // empty string = success
   } catch (e) {
@@ -1177,11 +1187,13 @@ ipcMain.handle('delete-file-from-disk', async (event, { filepath }) => {
     // Realpath-canonicalising containment: a symlink inside the download
     // folder must not become a door to an arbitrary file on disk.
     const settings = downloadManager ? downloadManager.getSettings() : null;
-    if (!isAllowedSavePath(settings, filepath, [])) {
+    // Decide and delete on the SAME canonical path. A lexical path could be
+    // retargeted through a junction between the check and unlinkSync.
+    const abs = canonicalSavePath(filepath);
+    if (!abs || !isAllowedSavePath(settings, abs, [])) {
       console.warn('[AiDM] delete refused — outside save paths:', filepath);
       return false;
     }
-    const abs = path.resolve(filepath);
     if (!fs.existsSync(abs)) return false;
     fs.unlinkSync(abs);
     return true;
@@ -1261,7 +1273,9 @@ ipcMain.handle('save-settings', async (event, settings) => {
 });
 
 ipcMain.handle('queue-download', async (event, opts) => {
-  if (opts && opts.savePath != null) assertAllowedSavePath(opts.savePath, event);
+  if (opts && opts.savePath != null) {
+    opts = { ...opts, savePath: assertAllowedSavePath(opts.savePath, event) };
+  }
   return downloadManager.queueDownload(opts);
 });
 
@@ -1390,8 +1404,7 @@ ipcMain.handle('export-downloads', async () => {
 });
 
 ipcMain.handle('import-downloads', async (event, items) => {
-  assertAllowedImportPaths(items, event);
-  return downloadManager.importDownloads(items);
+  return downloadManager.importDownloads(assertAllowedImportPaths(items, event));
 });
 
 ipcMain.handle('export-settings', async () => {

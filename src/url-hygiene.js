@@ -27,7 +27,7 @@
 
 // Named + numeric entities that mean "&". Case-insensitive; `#038`/`#x026`
 // appear in the wild with leading zeros.
-const AMP_ENTITY = /&(?:amp|#0*38|#[xX]0*26);/g;
+const AMP_ENTITY = /&(?:amp|#0*38|#[xX]0*26);/gi;
 
 // Wrapping characters a human or a chat client puts around a pasted link.
 const WRAP_CHARS = /^[\s"'`<>«»“”、，。（）()[\]{}]+|[\s"'`<>«»“”、，。（）()[\]{}]+$/g;
@@ -212,6 +212,36 @@ function isIpLiteral(host) {
 }
 
 /**
+ * True for a host that names this machine or a private network: localhost,
+ * loopback, RFC1918, link-local, CGNAT, or an IPv6 unique-local/link-local
+ * address. Used to stop a public URL from redirecting a download into the
+ * user's LAN (SSRF) while still allowing a download that STARTED local.
+ * @param {string} host
+ * @returns {boolean}
+ */
+function isLocalOrPrivateHost(host) {
+  const h = String(host || '').toLowerCase().trim().replace(/^\[|\]$/g, '');
+  if (!h) return true; // fail closed on an unparseable host
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  if (IPV4_LITERAL.test(h)) {
+    const [a, b] = h.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127);
+  }
+  if (h.includes(':')) {
+    if (h === '::' || h === '::1') return true;
+    // fc00::/7 (unique-local), fe80::/10 (link-local), IPv4-mapped loopback.
+    if (/^f[cd][0-9a-f]{2}:/.test(h)) return true;
+    if (/^fe[89ab][0-9a-f]:/.test(h)) return true;
+    if (/^::ffff:127\./.test(h)) return true;
+  }
+  return false;
+}
+
+/**
  * True when hostA and hostB share the same registrable domain (e.g.
  * members.example.com and cdn.example.com share example.com).
  * Used during HTTP redirects to determine whether credentials (Cookie,
@@ -291,5 +321,6 @@ module.exports = {
   isGmailAttachmentCdnUrl,
   hasSingleUseTokenParam,
   isSameRegistrableDomain,
+  isLocalOrPrivateHost,
   isCourseUrl,
 };

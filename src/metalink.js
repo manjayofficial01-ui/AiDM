@@ -5,7 +5,6 @@ const { normalizeChecksum } = require('./engine/checksum');
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 const MAX_FILES = 1000;
 const MAX_URLS_PER_FILE = 100;
-const METALINK_NAMESPACES = ['urn:ietf:params:xml:ns:metalink'];
 
 function decodeEntities(value) {
   return String(value || '')

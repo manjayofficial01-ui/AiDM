@@ -161,5 +161,11 @@ if (dqFn) {
     /result\.duplicate/.test(body) && /Already in the download list/.test(body));
 }
 
+console.log('\nContext menu: stays inside a short viewport');
+check('the menu top is clamped to a non-negative offset',
+  /menu\.style\.top = `\$\{Math\.max\(8, Math\.min\(y, window\.innerHeight - 380\)\)\}px`/.test(app));
+check('the menu left is clamped too',
+  /menu\.style\.left = `\$\{Math\.max\(8, Math\.min\(x, window\.innerWidth - 200\)\)\}px`/.test(app));
+
 console.log(`\nui-layout: ${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

@@ -201,9 +201,21 @@ class SegmentManager {
   hasWork(now = Date.now()) {
     return (
       this.segments.some((s) => s.state === 'pending' && s.retryAt <= now) ||
-      this.splitCandidate() !== null ||
+      this.hasSplitCandidate() ||
       this.microSplitCandidate() !== null
     );
+  }
+
+  /**
+   * Pure counterpart of splitCandidate(): does a splittable active segment
+   * exist? hasWork() used to call splitCandidate(), which SPLITS the largest
+   * segment — a predicate with a side effect on live download state.
+   * @returns {boolean}
+   */
+  hasSplitCandidate() {
+    if (!this.opts.allowSplit || this.totalSize === null) return false;
+    const threshold = 2 * this.currentMinSplit;
+    return this.segments.some((s) => s.state === 'active' && s.remaining >= threshold);
   }
 
   /**

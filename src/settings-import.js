@@ -32,6 +32,7 @@ const UNSAFE_IMPORT_KEYS = {
   postDownloadCmd: 'runs a command on every completed download',
   postDownloadCmdTimeoutSec: 'belongs to the post-download command',
   aiBaseURL: 'decides which host receives the AI API key',
+  proxyUrl: 'routes every download through an imported proxy',
   youtubeJsRuntime: 'names the binary yt-dlp runs the extractor with',
   youtubeExtractorArgs: 'adds flags to the extractor runtime',
   trustedExtensionOrigins: 'trusts a browser extension on this machine',

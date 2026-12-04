@@ -126,6 +126,24 @@ check('site list normalized (URLs tolerated)',
   check('getNextRuns only lists future runs', next.every(e => e.at > NOW));
 }
 
+// A restart long after a schedule's stop window must not emit a stop: the
+// fallback for a missed start used to accept ANY past occurrence, so a 23:00
+// restart with a daily 01:00 + 60min schedule paused the queue.
+{
+  const s = new Scheduler();
+  s.configure({ schedules: [
+    { id: 'late', name: 'Late', enabled: true, type: 'daily', time: '01:00', stopAfterMinutes: 60 },
+  ] });
+  let stops = 0;
+  s.on('schedule-stop', () => stops++);
+  s.tick(new Date(2026, 0, 1, 23, 0, 0));
+  check('a restart long after the window does not stop the queue', stops === 0, `${stops}x`);
+  s.tick(new Date(2026, 0, 2, 1, 30, 0));
+  check('a restart inside the window does not stop early', stops === 0, `${stops}x`);
+  s.tick(new Date(2026, 0, 2, 2, 0, 0));
+  check('a restart inside the window stops at the window end', stops === 1, `${stops}x`);
+}
+
 // ── wiring: main / server / preload / UI ───────────────────────────────────
 {
   const ROOT = path.join(__dirname, '..');

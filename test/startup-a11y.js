@@ -50,6 +50,11 @@ check('load, empty and failure are distinct states', () => {
   assert(/catch \(e\)[\s\S]{0,600}?setBootState\('error'/.test(fn), 'a failed load must show the error state');
   assert(/Array\.isArray\(rows\) \? rows : \[\]/.test(fn), 'junk IPC payload must not crash rendering');
 });
+check('a stale boot snapshot cannot overwrite live IPC mutations', () => {
+  const fn = appSrc.slice(appSrc.indexOf('async function bootstrapLibrary'), appSrc.indexOf("document.addEventListener('DOMContentLoaded'"));
+  assert(/const gen = \+\+downloadsGeneration/.test(fn), 'capture the generation before awaiting IPC');
+  assert(/gen === downloadsGeneration/.test(fn), 'discard a snapshot that raced an event');
+});
 check('a successful retry/refresh recovers the error state', () => {
   assert(/btn-boot-retry'\)[\s\S]{0,160}?bootstrapLibrary\(\)/.test(appSrc));
   const refresh = appSrc.slice(appSrc.indexOf('async function refreshList'));

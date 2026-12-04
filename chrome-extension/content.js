@@ -1557,9 +1557,17 @@ function normalizeStreamUrl(u) {
   }
 
   // ── Listen to MAIN world interceptor (interceptor.js) ────────────────────────
-  window.addEventListener('message', (event) => {
-    if (event.source !== window || !event.data || event.data.source !== 'aidm-interceptor') return;
-    const { type, url, blobUrl, sources, filename } = event.data;
+  // The interceptor is injected by the service worker with a per-frame nonce
+  // passed as a function argument, so the nonce lives in a closure page script
+  // cannot read. Anything on window.postMessage without that nonce was posted
+  // by the page itself and is dropped.
+  let interceptorNonce = null;
+  /** @type {any[]} */
+  const pendingInterceptorMessages = [];
+  let nonceAttempts = 0;
+
+  function handleInterceptorMessage(data) {
+    const { type, url, blobUrl, sources, filename } = data;
 
     if (type === 'media-url' && url) {
       if (isSegmentUrl(url)) return;
@@ -1637,14 +1645,14 @@ function normalizeStreamUrl(u) {
       // Bounded: long sessions mint a new blob per video/seek.
       if (mseBlobUrls.size > 200) mseBlobUrls.delete(mseBlobUrls.values().next().value);
       scheduleSyncCapsules();
-    } else if (type === 'twitter-variants' && event.data) {
+    } else if (type === 'twitter-variants' && data) {
       // Attributed variant sets straight out of the tweet's own GraphQL JSON:
       // { tweetId, urls[] }. Powers per-video scoping on timelines.
       try {
-        const added = noteTwitterVariants(event.data.tweetId, event.data.urls);
+        const added = noteTwitterVariants(data.tweetId, data.urls);
         if (added) {
           panelDataVersion++; // the per-tweet bucket feeds scopedTwitterUrls()
-          (event.data.urls || []).forEach(u => {
+          (data.urls || []).forEach(u => {
             if (u && /^https?:/i.test(u) && !isSegmentUrl(u) && isTwitterMp4Url(u)) {
               addDetectedVideo(u, detectQuality(u, null));
             }
@@ -1661,7 +1669,47 @@ function normalizeStreamUrl(u) {
       // the URL did not actually change.
       try { clearPageDetections(); } catch (e) {}
     }
+  }
+
+  function drainInterceptorQueue() {
+    while (pendingInterceptorMessages.length) {
+      const data = pendingInterceptorMessages.shift();
+      if (data && data.nonce === interceptorNonce) handleInterceptorMessage(data);
+    }
+  }
+
+  function requestInterceptorNonce() {
+    nonceAttempts++;
+    try {
+      chrome.runtime.sendMessage({ action: 'get-interceptor-nonce' }, (resp) => {
+        // Worker asleep or the message failed: retry with backoff rather than
+        // silently disabling detection for the life of the page.
+        if (chrome.runtime.lastError || !resp || !resp.nonce) {
+          if (nonceAttempts < 4) setTimeout(requestInterceptorNonce, 250 * nonceAttempts);
+          return;
+        }
+        interceptorNonce = String(resp.nonce);
+        drainInterceptorQueue();
+      });
+    } catch (e) {
+      if (nonceAttempts < 4) setTimeout(requestInterceptorNonce, 250 * nonceAttempts);
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || !event.data || event.data.source !== 'aidm-interceptor') return;
+    if (interceptorNonce === null) {
+      // The nonce reply has not landed yet. The interceptor starts posting as
+      // soon as the document commits, well before this script runs, so hold
+      // the message instead of dropping it. Bounded like every other cache.
+      if (pendingInterceptorMessages.length < 200) pendingInterceptorMessages.push(event.data);
+      return;
+    }
+    if (event.data.nonce !== interceptorNonce) return;
+    handleInterceptorMessage(event.data);
   });
+
+  requestInterceptorNonce();
 
   function requestPlayerExtraction() {
     try {
@@ -2276,7 +2324,12 @@ function normalizeStreamUrl(u) {
         chrome.runtime.sendMessage({
           action: 'batch-download',
           urls: allLinks,
-        }, response => sendResponse(response));
+        }, response => {
+          // Consume lastError: an asleep/reloaded worker otherwise logs
+          // "Unchecked runtime.lastError" on every batch.
+          void chrome.runtime.lastError;
+          sendResponse(response);
+        });
       } else {
         sendResponse({ success: false, message: 'No downloadable links found' });
       }
@@ -2392,6 +2445,7 @@ function normalizeStreamUrl(u) {
   function refreshForceKey() {
     try {
       chrome.runtime.sendMessage({ action: 'get-settings' }, (resp) => {
+        if (chrome.runtime.lastError) return; // worker asleep — keep the default
         if (resp && resp.forceTakeoverKey) forceTakeoverKey = String(resp.forceTakeoverKey);
       });
     } catch (e) { /* background unreachable — keep the default */ }

@@ -13,11 +13,23 @@ const DEFAULT_PROBE_ATTEMPTS = 3;
 /** @param {number} ms @param {AbortSignal} [signal] */
 function sleep(ms, signal) {
   if (!ms) return Promise.resolve();
-  return new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      reject(signal.reason || new DownloadError('CANCELLED', 'Request aborted'));
+      return;
+    }
+    const t = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
     t.unref?.();
-    // Don't leave a timer referenced if the caller aborts while we wait.
-    signal?.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
+    // An abort during backoff must stop the retry loop, not resume it with an
+    // already-aborted signal (which issued one more request after cancel).
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(signal.reason || new DownloadError('CANCELLED', 'Request aborted'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 

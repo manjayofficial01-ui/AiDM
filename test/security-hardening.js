@@ -24,7 +24,7 @@ const { DownloadManager } = require('../src/download-manager');
 const { DownloadEngine } = require('../src/download-engine');
 const { DownloadTask } = require('../src/engine/task');
 const gallerydl = require('../src/gallery-dl');
-const { isSameRegistrableDomain } = require('../src/url-hygiene');
+const { isSameRegistrableDomain, isLocalOrPrivateHost } = require('../src/url-hygiene');
 
 let pass = 0, fail = 0;
 function check(name, cond, extra) {
@@ -181,6 +181,122 @@ console.log('\n── gallery-dl stderr redaction ──');
 }
 
 // ── 7. Source guards (DOM/MV3 seams without a unit harness) ─────────────────
+console.log('\n── local/private redirect guard (SSRF) ──');
+{
+  check('loopback is local', isLocalOrPrivateHost('127.0.0.1'));
+  check('localhost is local', isLocalOrPrivateHost('localhost'));
+  check('RFC1918 is local', isLocalOrPrivateHost('192.168.1.5') && isLocalOrPrivateHost('10.0.0.1') && isLocalOrPrivateHost('172.16.0.1'));
+  check('link-local metadata is local', isLocalOrPrivateHost('169.254.169.254'));
+  check('IPv6 loopback is local', isLocalOrPrivateHost('::1'));
+  check('a public address is not local', !isLocalOrPrivateHost('93.184.216.34'));
+  check('a public name is not local', !isLocalOrPrivateHost('cdn.example.com'));
+  check('the download engine refuses public-to-private redirects',
+    /isLocalOrPrivateHost\(nextParsed\.hostname\) && !isLocalOrPrivateHost\(parsed\.hostname\)/.test(readRepo('src/download-engine.js')));
+}
+
+console.log('\n── resolved-address guard (DNS rebinding) ──');
+{
+  // The `lookup` callback decides the address the socket connects to, so
+  // judging it there closes the check-then-connect window instead of merely
+  // narrowing it. A fake base resolver keeps this deterministic.
+  const { privateRefusingLookup, lookupForHost } = require('../src/download-engine');
+  const fake = (addresses) => (host, options, cb) => {
+    const done = typeof options === 'function' ? options : cb;
+    const all = !!(options && typeof options === 'object' && options.all);
+    const records = addresses.map((a) => ({ address: a, family: a.includes(':') ? 6 : 4 }));
+    done(null, all ? records : records[0].address, records[0].family);
+  };
+  const ask = (addresses, all) => new Promise((resolve) => {
+    privateRefusingLookup(fake(addresses))('example.test', all ? { all: true } : {}, (err, address) => {
+      resolve(err ? err.code : (Array.isArray(address) ? address.map((a) => a.address).join(',') : address));
+    });
+  });
+
+  eq('a public answer is passed through', await ask(['93.184.216.34'], false), '93.184.216.34');
+  eq('loopback is refused', await ask(['127.0.0.1'], false), 'EPRIVATEADDRESS');
+  eq('RFC1918 is refused', await ask(['10.1.2.3'], false), 'EPRIVATEADDRESS');
+  eq('the metadata address is refused', await ask(['169.254.169.254'], false), 'EPRIVATEADDRESS');
+  eq('IPv6 loopback is refused', await ask(['::1'], false), 'EPRIVATEADDRESS');
+  eq('one private answer among many is refused', await ask(['93.184.216.34', '192.168.0.5'], true), 'EPRIVATEADDRESS');
+  check('a local target keeps the unguarded resolver', lookupForHost('localhost') !== lookupForHost('example.com'));
+  check('a private IP target keeps the unguarded resolver', lookupForHost('192.168.1.5') !== lookupForHost('example.com'));
+  check('every engine request site uses the per-host resolver',
+    (readRepo('src/download-engine.js').match(/lookup: lookupForHost\(parsed\.hostname\)/g) || []).length === 3);
+}
+
+console.log('\n── interceptor authenticity (EXT-04) ──');
+{
+  // The MAIN-world interceptor is injected by the service worker with a
+  // per-frame nonce passed as a function argument, so the nonce lives in a
+  // closure page script cannot read. Drive one real detection through the
+  // patched XHR and prove the emitted message carries it.
+  const vm = require('vm');
+  const posted = [];
+  const noop = () => {};
+  const el = () => ({
+    addEventListener: noop, removeEventListener: noop, setAttribute: noop,
+    getAttribute: () => null, style: {}, appendChild: noop, remove: noop,
+  });
+  function XHR() {}
+  XHR.prototype.open = function () {};
+  XHR.prototype.send = function () {};
+  XHR.prototype.addEventListener = function () {};
+  XHR.prototype.setRequestHeader = function () {};
+
+  const sandbox = {
+    console,
+    setTimeout: () => 0, clearTimeout: noop, setInterval: () => 0, clearInterval: noop,
+    location: { href: 'https://example.test/', hostname: 'example.test' },
+    navigator: { userAgent: 'node' },
+    performance: { getEntriesByType: () => [], now: () => 0 },
+    document: {
+      querySelectorAll: () => [], createElement: el, documentElement: el(),
+      addEventListener: noop, readyState: 'complete',
+    },
+    history: { pushState: noop, replaceState: noop },
+    XMLHttpRequest: XHR,
+    fetch: async () => ({ ok: true, headers: { get: () => null }, clone() { return this; }, text: async () => '' }),
+    URL,
+    MutationObserver: function () { this.observe = noop; this.disconnect = noop; },
+    HTMLMediaElement: function () {}, HTMLVideoElement: function () {},
+    MediaSource: function () {}, Blob: function () {},
+    WeakMap, Map, Set, Date, Math, JSON, RegExp, Object, Array, String, Number, Boolean, Error, Promise,
+  };
+  sandbox.window = sandbox;
+  sandbox.window.postMessage = (m) => posted.push(m);
+  sandbox.window.addEventListener = noop;
+  sandbox.globalThis = sandbox;
+
+  vm.createContext(sandbox);
+  vm.runInContext(readRepo('chrome-extension/interceptor.js'), sandbox, { filename: 'interceptor.js' });
+  check('the interceptor is an injectable function, not a self-running IIFE',
+    typeof sandbox.installInterceptor === 'function' && !/^\s*\(function/m.test(readRepo('chrome-extension/interceptor.js')));
+
+  sandbox.installInterceptor('nonce-abc');
+  const xhr = new sandbox.XMLHttpRequest();
+  xhr.open('GET', 'https://cdn.test/movie.mp4');
+  xhr.send();
+  const msg = posted[posted.length - 1];
+  eq('a detected media URL is posted', msg && msg.url, 'https://cdn.test/movie.mp4');
+  eq('every message carries the injected nonce', msg && msg.nonce, 'nonce-abc');
+
+  const manifest = JSON.parse(readRepo('chrome-extension/manifest.json'));
+  const mainWorld = (manifest.content_scripts || []).filter((c) => c.world === 'MAIN');
+  eq('no MAIN-world content script is declared any more', mainWorld.length, 0);
+  check('the scripting permission is declared', (manifest.permissions || []).includes('scripting'));
+
+  const bg = readRepo('chrome-extension/background.js');
+  check('the worker loads the installer', /importScripts\('interceptor\.js'\)/.test(bg));
+  check('the worker injects into the MAIN world with the nonce as an argument',
+    /world: 'MAIN'/.test(bg) && /func: installInterceptor/.test(bg) && /args: \[nonce\]/.test(bg));
+
+  const content = readRepo('chrome-extension/content.js');
+  check('the content script drops a message whose nonce does not match',
+    /event\.data\.nonce !== interceptorNonce\) return;/.test(content));
+  check('the content script buffers messages until the nonce arrives',
+    /pendingInterceptorMessages\.push\(event\.data\)/.test(content));
+}
+
 console.log('\n── source guards ──');
 {
   const popup = readRepo('chrome-extension/popup.js');
@@ -243,6 +359,10 @@ console.log('\n── source guards ──');
     /canonicalSavePath/.test(ownedPaths) && !/path\.resolve\(p\)\s*===\s*abs/.test(mainSrc));
   check('open-external requires a path boundary, not a bare prefix',
     /ALLOWED_EXTERNAL_PATH_PREFIX \+ '\/'/.test(mainSrc));
+  check('delete validates and unlinks the same canonical path',
+    /const abs = canonicalSavePath\(filepath\)/.test(mainSrc) && /fs\.unlinkSync\(abs\)/.test(mainSrc));
+  check('open-download-log canonicalises the log path',
+    /canonicalSavePath\(youtubeLogDir\(\)\)/.test(mainSrc));
 
   const gsrc = readRepo('src/gallery-dl.js');
   check('gallery-dl stderr tail passes through redact()', /redact\(String\(stderrTail/.test(gsrc));
@@ -250,6 +370,27 @@ console.log('\n── source guards ──');
   const dmSrc = readRepo('src/download-manager.js');
   check('settings file written 0600', /mode: 0o600/.test(dmSrc));
   check('reserved-name guard wired into _cleanFilename', /RESERVED_WIN_NAMES\.test\(name\)\) name = '_' \+ name/.test(dmSrc));
+
+  // A localhost PAGE is a lower trust level than the extension/native caller:
+  // its reads must not expose filesystem layout or signed URLs.
+  const srvSrc = readRepo('src/server.js');
+  check('a localhost-page status read omits categoryPaths',
+    /delete parsed\.settings\.categoryPaths/.test(srvSrc));
+  check('a localhost-page download list omits filepath/savePath/url',
+    /delete copy\.filepath/.test(srvSrc) && /delete copy\.savePath/.test(srvSrc) && /delete copy\.url/.test(srvSrc));
+
+  // Extension guards: an absent active tab, a tab-wide broadcast into every
+  // frame, and an unconsumed lastError all produced concrete failures.
+  const popupSrc = readRepo('chrome-extension/popup.js');
+  const bgSrc = readRepo('chrome-extension/background.js');
+  const contentSrc = readRepo('chrome-extension/content.js');
+  check('the popup guards an absent active tab',
+    (popupSrc.match(/if \(!tab \|\| !tab\.id\)/g) || []).length >= 3);
+  check('the resolve action guards tab.url', /if \(!tab \|\| !tab\.url\)/.test(popupSrc));
+  check('collect-links targets the clicked frame',
+    /\{ frameId: info\.frameId \|\| 0 \}/.test(bgSrc));
+  check('batch-download consumes lastError', /void chrome\.runtime\.lastError/.test(contentSrc));
+  check('get-settings consumes lastError', /if \(chrome\.runtime\.lastError\) return;/.test(contentSrc));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

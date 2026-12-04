@@ -67,16 +67,19 @@ function ensureSweep() {
  *   verification. Never set by production callers; exists so tests can use a
  *   self-signed cert without a process-wide CA install.
  */
-function getSession(origin, insecure) {
+function getSession(origin, insecure, lookup) {
   const key = insecure ? origin + '|insecure' : origin;
   const existing = sessions.get(key);
   if (existing && !existing.session.destroyed && !existing.session.closed) {
     existing.lastUsed = Date.now();
     return existing.session;
   }
+  // `lookup` decides the address the TLS socket dials, so the resolved-address
+  // guard has to ride along here too — otherwise enabling the HTTP/2 transport
+  // silently bypasses the DNS-rebinding check the HTTP/1.1 path enforces.
   const session = insecure
-    ? http2.connect(origin, { rejectUnauthorized: false })
-    : http2.connect(origin);
+    ? http2.connect(origin, { rejectUnauthorized: false, lookup })
+    : http2.connect(origin, { lookup });
   const entry = { session, lastUsed: Date.now() };
   sessions.set(key, entry);
   session._rejects = session._rejects || new Set();
@@ -140,15 +143,18 @@ const FORBIDDEN = new Set(['connection', 'keep-alive', 'proxy-connection', 'tran
  * @param {string} url
  * @param {{ method?: string, headers?: Record<string, string>, redirect?: string, signal?: AbortSignal }} [init]
  * @param {number} [redirectCount]
+ * @param {(hostname: string) => any} [resolveLookup] per-host `lookup` for the
+ *   TLS socket — the resolved-address guard, when the caller supplies one.
  */
-async function h2fetch(url, init = {}, redirectCount = 0) {
+async function h2fetch(url, init = {}, redirectCount = 0, resolveLookup) {
   const target = new URL(url);
   if (target.protocol !== 'https:') {
     throw new H2NotNegotiatedError('h2fetch only speaks https');
   }
   if (redirectCount > 5) throw new Error('Too many redirects');
 
-  const session = getSession(target.origin, !!init._insecure);
+  const session = getSession(target.origin, !!init._insecure,
+    resolveLookup ? resolveLookup(target.hostname) : undefined);
 
   // ALPN verdict: http2.connect negotiated something that is not h2. The
   // socket is usually not handshaked yet here (alpn === null), so this is a
@@ -304,13 +310,13 @@ async function h2fetch(url, init = {}, redirectCount = 0) {
  *
  * @param {(url: string, init?: any) => Promise<any>} fallbackFetch
  */
-function makeH2AwareFetch(fallbackFetch) {
+function makeH2AwareFetch(fallbackFetch, resolveLookup) {
   return async function h2AwareFetch(url, init = {}) {
     let u;
     try { u = new URL(url); } catch { return fallbackFetch(url, init); }
     if (u.protocol !== 'https:') return fallbackFetch(url, init);
     try {
-      return await h2fetch(url, init);
+      return await h2fetch(url, init, 0, resolveLookup);
     } catch (err) {
       if (err && err.code === 'H2_NOT_NEGOTIATED') return fallbackFetch(url, init);
       throw err;

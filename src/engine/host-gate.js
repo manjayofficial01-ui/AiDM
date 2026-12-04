@@ -117,7 +117,11 @@ class HostGate {
       let consumed = true;
       try {
         consumed = cb() !== false;
-      } catch (e) { /* a dead task's fill() is a no-op */ }
+      } catch (e) {
+        // A throwing callback did NOT take the slot. Treat it like a dead
+        // task and keep looking; leaving consumed=true would burn the slot.
+        consumed = false;
+      }
       if (consumed) return;
       // The task is gone: keep looking for a live waiter.
     }

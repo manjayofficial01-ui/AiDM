@@ -80,10 +80,6 @@ function mergeInfo(a, b) {
 
 // ── ISO-BMFF (MP4 / MOV / fMP4) ─────────────────────────────────────────────
 
-// Boxes whose payload is itself a list of boxes. Anything else is a leaf, so a
-// walk never descends into `mdat` or into a sample entry's binary blob.
-const MP4_CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf', 'mvex', 'moof', 'traf']);
-
 const VIDEO_FOURCC = new Set(['avc1', 'avc2', 'avc3', 'avc4', 'hev1', 'hvc1', 'dvh1', 'dvhe', 'av01', 'vp09', 'vp08', 'mp4v']);
 const AUDIO_FOURCC = new Set(['mp4a', 'ac-3', 'ec-3', 'Opus', '.mp3', 'ms\x00\x11', 'alac', 'fLaC']);
 

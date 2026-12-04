@@ -1,15 +1,32 @@
 /**
- * AiDM Interceptor — MAIN world script
- * Runs in the page's JS context (world: "MAIN") at document_start.
+ * AiDM Interceptor — MAIN world installer
  *
- * Monkey-patches URL.createObjectURL, HTMLMediaElement.src setter, and
- * XMLHttpRequest/fetch to capture real media URLs that the page's player
- * wraps inside blob: URLs via MediaSource Extensions (MSE).
+ * WHY THIS IS A FUNCTION AND NOT A MANIFEST CONTENT SCRIPT
+ * -------------------------------------------------------
+ * The interceptor must run in the page's JS context to patch
+ * URL.createObjectURL, the HTMLMediaElement.src setter and XMLHttpRequest/
+ * fetch, and it must tell the ISOLATED content script what it found. The only
+ * cross-world channel in MV3 is window.postMessage, which lives in the SAME
+ * realm as page script — so anything the interceptor puts on that channel, the
+ * page can put there too. A page could post a forged media URL and have AiDM
+ * offer it as a download.
  *
- * Communicates discovered URLs back to the ISOLATED content script via
- * window.postMessage (the only cross-world channel available in MV3).
+ * A manifest-declared MAIN-world script cannot hold a secret: any nonce it
+ * generates has to cross the realm boundary to reach the content script, and
+ * the page observes that crossing. The service worker therefore injects this
+ * function with chrome.scripting.executeScript({ world: 'MAIN', args: [nonce] }).
+ * The nonce is bound to the function's arguments, so it lives in a closure the
+ * page cannot read, and every message carries it. The content script compares
+ * it against the nonce the worker issued for the same frame and drops anything
+ * that does not match.
+ *
+ * Trade-off: injection happens at navigation commit rather than at
+ * document_start, so a request issued by the very first inline script can be
+ * missed. The dedup set and the performance sweeps below re-scan later, and
+ * the content script also scans the DOM, so detection is not lost — only
+ * slightly later for that first request.
  */
-(function () {
+function installInterceptor(nonce) {
   'use strict';
 
   // ── Dedup & rate-limit ────────────────────────────────────────────────────
@@ -56,7 +73,10 @@
 
   function postToContentScript(type, payload) {
     try {
-      window.postMessage({ source: 'aidm-interceptor', type, ...payload }, '*');
+      // `nonce` is the caller's argument, captured by this closure. The
+      // content script refuses any message that does not carry the nonce the
+      // service worker issued for this frame, so page script cannot forge one.
+      window.postMessage({ source: 'aidm-interceptor', nonce, type, ...payload }, '*');
     } catch (e) { /* swallow */ }
   }
 
@@ -730,4 +750,4 @@
     startPerfSweeps();
     setTimeout(scanPerformanceResources, 1500);
   } catch (e) { /* swallow */ }
-})();
+}

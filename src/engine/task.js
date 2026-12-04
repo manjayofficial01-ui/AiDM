@@ -24,7 +24,6 @@ const { assignInterfaces } = require('../../ui/download-viz.js');
 const TICK_MS = 500;
 const SAVE_INTERVAL_MS = 2000;
 const ADAPT_INTERVAL_MS = 2000;
-const ADAPT_COOLDOWN_MS = 10000;
 const SERVER_LIMIT_COOLDOWN_MS = 30000;
 const MAX_RESTARTS = 2;
 const MAX_PIECE_REPAIRS = 2;
@@ -1019,6 +1018,9 @@ class DownloadTask extends EventEmitter {
    */
   _onGateWake() {
     if (this.stopping || this.fatal || this.isTerminal) return false;
+    // fill() is a no-op in these states. Reporting the slot as consumed would
+    // burn it while another live waiter on the same host stays asleep.
+    if (!this.segments || !this.info || !this.writer || !this.loopDone) return false;
     this.fill();
     return true;
   }

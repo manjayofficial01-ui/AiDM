@@ -429,6 +429,10 @@ class IPCServer {
     // Trusted routing. Extracted from the server callback so the extension
     // pairing gate can await a user decision before ANY side effect runs.
     const serve = (req, res, origin) => {
+      // A page served by ANY other app on localhost is allowed to READ this
+      // API. That is a lower trust level than the extension/native caller, so
+      // its responses must not carry local filesystem layout or signed URLs.
+      const localPage = !!origin && isLocalHttpOrigin(origin);
       if (origin) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
@@ -537,14 +541,35 @@ class IPCServer {
           }) };
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (localPage) {
+          try {
+            const parsed = JSON.parse(this._statusCache.body);
+            if (parsed && parsed.settings) delete parsed.settings.categoryPaths;
+            res.end(JSON.stringify(parsed));
+          } catch (e) {
+            res.end(this._statusCache.body);
+          }
+          return;
+        }
         res.end(this._statusCache.body);
         return;
       }
 
       // GET /api/downloads — list all downloads
       if (req.method === 'GET' && req.url === '/api/downloads') {
+        let rows = this.dm.getAllDownloads();
+        if (localPage) {
+          rows = rows.map((row) => {
+            const copy = { ...row };
+            delete copy.filepath;
+            delete copy.savePath;
+            delete copy.ytLogPath;
+            delete copy.url;
+            return copy;
+          });
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(sanitizeApiPayload(this.dm.getAllDownloads())));
+        res.end(JSON.stringify(sanitizeApiPayload(rows)));
         return;
       }
 

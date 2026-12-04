@@ -118,6 +118,10 @@ async function bootstrapLibrary() {
     }
   }, 10000);
   try {
+    // Capture the generation BEFORE the await. An onDownloadAdded/Progress/
+    // Removed event that lands while getDownloads() is in flight bumps it;
+    // the snapshot is then stale and must not overwrite live state.
+    const gen = ++downloadsGeneration;
     // One round of IPC; each call is guarded so a settings failure does not
     // discard a perfectly good download list.
     const [rows, loadedSettings] = await Promise.all([
@@ -125,9 +129,8 @@ async function bootstrapLibrary() {
       (ipc().getSettings ? ipc().getSettings() : Promise.resolve({})).catch(() => ({})),
     ]);
     if (timedOut) return;
-    downloadsGeneration++;
-    downloads = Array.isArray(rows) ? rows : [];
     settings = loadedSettings || {};
+    if (gen === downloadsGeneration) downloads = Array.isArray(rows) ? rows : [];
     setBootState('ready');
     renderDownloads();
     updateStats();
@@ -1414,8 +1417,8 @@ async function confirmDeleteModal() {
 function showContextMenu(x, y, dl, opener) {
   const menu = document.getElementById('context-menu');
   menu.style.display = 'block';
-  menu.style.left = `${Math.min(x, window.innerWidth - 200)}px`;
-  menu.style.top = `${Math.min(y, window.innerHeight - 380)}px`;
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - 200))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - 380))}px`;
   menu.querySelectorAll('.ctx-item').forEach(item => {
     const a = item.dataset.action;
     item.style.display = '';

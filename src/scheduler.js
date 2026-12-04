@@ -325,7 +325,11 @@ class Scheduler extends EventEmitter {
       const stopAfter = Number(s.stopAfterMinutes);
       if (Number.isFinite(stopAfter) && stopAfter > 0) {
         let firedMs = this._lastFiredAt.get(String(s.id));
-        if (firedMs == null && firing && firing.getTime() <= at.getTime()) {
+        // Only treat today's firing as a missed start while its stop window
+        // is still open. Without the upper bound a restart at 23:00 with a
+        // daily 01:00 schedule emitted a spurious stop and paused the queue.
+        if (firedMs == null && firing && firing.getTime() <= at.getTime()
+            && at.getTime() <= firing.getTime() + stopAfter * 60000) {
           firedMs = firing.getTime();
         }
         if (firedMs != null && at.getTime() >= firedMs + stopAfter * 60000) {

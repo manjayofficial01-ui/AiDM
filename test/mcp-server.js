@@ -297,6 +297,13 @@ check('a normal host is not blocked', !safety.isBlockedHostName('example.com'));
     redactUrl('https://[bad') === 'https://[bad', redactUrl('https://[bad'));
   check('a URL without a query is untouched',
     redactUrl('https://example.com/a/b.zip') === 'https://example.com/a/b.zip');
+  // URL.toString() keeps user:pass@host. A no-query URL is not automatically safe.
+  check('basic-auth credentials are redacted even without a query',
+    !redactUrl('https://user:pass@example.com/a.zip').includes('pass'),
+    redactUrl('https://user:pass@example.com/a.zip'));
+  check('an ftp URL embedded in a message is redacted',
+    !redactUrl('failed ftp://user:pass@example.com/a.zip?token=SECRET').includes('pass'),
+    redactUrl('failed ftp://user:pass@example.com/a.zip?token=SECRET'));
 
   // ── 9. The bridge ──────────────────────────────────────────────────────────
 
@@ -552,6 +559,10 @@ check('a normal host is not blocked', !safety.isBlockedHostName('example.com'));
   const throttled = await limitedClient.call('get_status', {}).then(() => null, (e) => e);
   check('the third call in a minute is refused', !!throttled, throttled && throttled.message);
   eq('the refusal is a rate limit', throttled && throttled.code, 'rate-limited');
+  // A second socket must share the cap; a per-connection limiter multiplied it.
+  const limitedClient2 = await connectBridge({ file: path.join(tmp, 'limited-bridge.json'), level: 'full' });
+  const throttled2 = await limitedClient2.call('get_status', {}).then(() => null, (e) => e);
+  check('the cap is shared across connections', !!throttled2, throttled2 && throttled2.message);
   await limited.stop();
 
   // ── 12. The bridge stops cleanly ───────────────────────────────────────────

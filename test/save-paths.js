@@ -3,7 +3,7 @@ const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { isAllowedSavePath } = require('../src/save-paths');
+const { isAllowedSavePath, canonicalSavePath } = require('../src/save-paths');
 
 const scratch = fs.mkdtempSync(path.join(__dirname, '_save-paths-'));
 let pass = 0, fail = 0;
@@ -62,6 +62,7 @@ async function check(name, run) {
     const sender = {}, otherSender = {};
     const context = vm.createContext({
       isAllowedSavePath,
+      canonicalSavePath,
       ...require('../src/settings-view'),
       ...require('../src/settings-import'),
       ...require('../src/ai-service'),
@@ -101,6 +102,12 @@ async function check(name, run) {
         assert.equal(result.filename, 'file.mp4');
       });
     }
+    await check('approval stores the canonical path, not the junction', async () => {
+      const alias = path.join(root, 'alias');
+      fs.symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = await invoke('approve-download', payload(alias));
+      assert.equal(result.savePath, root);
+    });
     await check('approval requires an explicit path before any mutation', async () => {
       const before = calls.length;
       for (const missing of [null, undefined, '']) {

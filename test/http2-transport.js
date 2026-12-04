@@ -180,7 +180,9 @@ const PAYLOAD = Buffer.from('AiDM-HTTP2-transport-test-payload. '.repeat(32), 'u
     {
       const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'download-engine.js'), 'utf8');
       check('engine selects h2 fetch when enabled',
-        /fetch: this\.engineHttp2 \? makeH2AwareFetch\(robustFetch\) : robustFetch/.test(src));
+        /fetch: this\.engineHttp2 \? makeH2AwareFetch\(robustFetch, lookupForHost\) : robustFetch/.test(src));
+      check('h2 transport receives the resolved-address guard',
+        /makeH2AwareFetch\(robustFetch, lookupForHost\)/.test(src));
       const mgr = fs.readFileSync(path.join(__dirname, '..', 'src', 'download-manager.js'), 'utf8');
       check('engineHttp2 setting plumbed to engine', /http2: s\.engineHttp2/.test(mgr));
       check('engineHttp2 default present', /engineHttp2: false/.test(mgr));

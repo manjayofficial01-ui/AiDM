@@ -42,6 +42,19 @@ const tail = new SegmentManager(300 * 1024, {
 // Fully-covering byte ranges: [0,100KB) + [100KB,300KB).
 tail.segments = [new Segment(1, 0, 100 * 1024 - 1), new Segment(2, 100 * 1024, 300 * 1024 - 1)];
 tail.segments.forEach((s) => (s.state = 'active'));
+// hasWork() is a predicate: it must not split a live segment as a side effect.
+const probe = SegmentManager.fresh(10 * 1024 * 1024, {
+  minSplitSize: 512 * 1024,
+  allowSplit: true,
+  pieceSelection: 'largest',
+});
+probe.claim();
+const probeBefore = probe.segments.length;
+const probeWork = probe.hasWork();
+check('hasWork does not mutate the segment list',
+  probe.segments.length === probeBefore, `segs=${probe.segments.length}, was=${probeBefore}`);
+check('hasWork still reports splittable work', probeWork === true, String(probeWork));
+
 const before = tail.segments.length;
 const rescued = tail.claim();
 check('tail micro-split rescues a straggler', rescued && tail.segments.length === before + 1, `segs=${tail.segments.length}`);

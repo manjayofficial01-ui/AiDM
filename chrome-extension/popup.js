@@ -81,6 +81,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     scanStatus.classList.add('active');
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id) {
+      btnScan.disabled = false;
+      btnScan.textContent = '🔍 Scan Page';
+      scanStatus.classList.remove('active');
+      mediaList.innerHTML = '<div class="empty">No active tab</div>';
+      mediaCount.textContent = '0';
+      return;
+    }
 
     chrome.tabs.sendMessage(tab.id, { action: 'scan-page' }, (response) => {
       btnScan.disabled = false;
@@ -177,6 +185,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     scanStatus.textContent = '🎬 Deep-scanning active tab for video…';
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id) {
+      btnGrab.disabled = false;
+      btnGrab.textContent = '🎬 Grab Video (active tab)';
+      scanStatus.classList.remove('active');
+      showStatus('No active tab', 'error');
+      return;
+    }
 
     // 1) Force a hard re-scan of the page (catches late-injected players)
     const grab = await new Promise(res => {
@@ -255,6 +270,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     scanStatus.textContent = '🔗 Resolving the embedded player…';
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.url) {
+      btnResolve.disabled = false;
+      btnResolve.textContent = '🔗 Resolve Page Video';
+      scanStatus.classList.remove('active');
+      showStatus('No active tab', 'error');
+      return;
+    }
     chrome.runtime.sendMessage({ action: 'resolve-embed', url: tab.url }, (resp) => {
       btnResolve.disabled = false;
       btnResolve.textContent = '🔗 Resolve Page Video';
@@ -288,6 +310,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       : [];
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id) {
+      btnGrabSite.disabled = false;
+      btnGrabSite.textContent = '🕸 Grab Site';
+      scanStatus.classList.remove('active');
+      showStatus('No active tab', 'error');
+      return;
+    }
     chrome.tabs.sendMessage(tab.id, { action: 'grab-site', opts: { depth, types } }, (resp) => {
       btnGrabSite.disabled = false;
       btnGrabSite.textContent = '🕸 Grab Site';

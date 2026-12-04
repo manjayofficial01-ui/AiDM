@@ -7,7 +7,7 @@ const dns = require('dns');
 const net = require('net');
 const { URL } = require('url');
 const { EventEmitter } = require('events');
-const { agentFor, destroyAgents, setProxyUrl } = require('./engine/agents');
+const { agentFor, setProxyUrl } = require('./engine/agents');
 const { HostGate } = require('./engine/host-gate');
 const { GlobalConnectionBudget } = require('./engine/global-budget');
 const { DomainConnCaps } = require('./engine/ramp-controller');
@@ -19,7 +19,7 @@ const {
   filenameFromContentDisposition,
   extFromMime,
 } = require('./engine/probe');
-const { isSameRegistrableDomain } = require('./url-hygiene');
+const { isSameRegistrableDomain, isLocalOrPrivateHost } = require('./url-hygiene');
 
 /** Unref'd sleep — a probe backoff must never keep the Electron loop alive. */
 function sleep(ms) {
@@ -133,6 +133,66 @@ function createDohFallbackLookup(nativeLookup = dns.lookup, resolveDoh = resolve
 
 const dohFallbackLookup = createDohFallbackLookup();
 
+/**
+ * Wrap a `lookup` so it refuses to hand the socket a private address.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * Checking a host's addresses at "add to queue" time and then connecting by
+ * hostname leaves a TOCTOU window: a hostile authoritative DNS answers public
+ * for the check and 127.0.0.1 for the connect (DNS rebinding). The `lookup`
+ * callback is the one place where the address that the socket will actually
+ * connect to is decided, so judging it HERE removes the window instead of
+ * narrowing it — the judged address and the connected address are the same
+ * value by construction.
+ *
+ * Only applied when the requested hostname is not itself local: a download
+ * from a NAS or from localhost must keep working. A local host that redirects
+ * to another local host is covered by the redirect guard in robustFetch.
+ *
+ * @param {(hostname: string, options: any, callback: Function) => void} base
+ * @returns {(hostname: string, options: any, callback: Function) => void}
+ */
+function privateRefusingLookup(base) {
+  return (hostname, options, callback) => {
+    let opts = options;
+    let done = callback;
+    if (typeof options === 'function') {
+      done = options;
+      opts = {};
+    }
+    base(hostname, opts || {}, (err, address, family) => {
+      if (err) return done(err);
+      // Happy Eyeballs asks with { all: true } and reads .address off each
+      // entry; the plain form passes a bare string.
+      const list = Array.isArray(address) ? address : [{ address, family }];
+      for (const entry of list) {
+        const value = String((entry && entry.address) || '');
+        if (value && isLocalOrPrivateHost(value)) {
+          const refusal = new Error(
+            `Refused to connect to ${value} — ${hostname} resolved to a private or local address`,
+          );
+          refusal.code = 'EPRIVATEADDRESS';
+          return done(refusal);
+        }
+      }
+      return done(null, address, family);
+    });
+  };
+}
+
+const guardedLookup = privateRefusingLookup(dohFallbackLookup);
+
+/**
+ * The `lookup` for one request: unguarded for a local target, guarded for a
+ * public one. Recomputed per redirect hop, so a public URL cannot hop onto a
+ * private address.
+ * @param {string} hostname
+ */
+function lookupForHost(hostname) {
+  return isLocalOrPrivateHost(hostname) ? dohFallbackLookup : guardedLookup;
+}
+
 // Socket-level failures worth one more try before giving up (reset peers,
 // half-open VPN tunnels, a DoH-resolved address that timed out once).
 const TRANSIENT_NET_CODES = new Set([
@@ -215,7 +275,7 @@ function robustFetch(url, init = {}) {
         path: parsed.pathname + parsed.search,
         headers: jarHeader(jar, headers),
         timeout: Number.isFinite(init.timeoutMs) && init.timeoutMs > 0 ? init.timeoutMs : 30000,
-        lookup: dohFallbackLookup,
+        lookup: lookupForHost(parsed.hostname),
         agent: agentFor(parsed),
         // Source-address binding for "Combine networks" (spread connections
         // across physical NICs). Left undefined on the default route; the
@@ -240,6 +300,13 @@ function robustFetch(url, init = {}) {
           try {
             const next = new URL(res.headers.location, url).href;
             const nextParsed = new URL(next);
+            // SSRF: a public URL may 302 to loopback/LAN. Refuse a redirect
+            // INTO a local/private host unless the request started there
+            // (a local download that redirects locally is legitimate).
+            if (isLocalOrPrivateHost(nextParsed.hostname) && !isLocalOrPrivateHost(parsed.hostname)) {
+              settle(reject, new Error('Refused a redirect from a public host to a local or private address'));
+              return;
+            }
             const isCrossDomain = !isSameRegistrableDomain(parsed.hostname, nextParsed.hostname);
             let nextHeaders = { ...(init.headers || {}) };
             if (isCrossDomain) {
@@ -839,7 +906,7 @@ class DownloadEngine extends EventEmitter {
       // of Node's built-in fetch, which uses undici's stricter DNS behavior.
       // When the HTTP/2 setting is on, ranged streams ride one multiplexed h2
       // session per origin (falling back to HTTP/1.1 when ALPN refuses h2).
-      fetch: this.engineHttp2 ? makeH2AwareFetch(robustFetch) : robustFetch,
+      fetch: this.engineHttp2 ? makeH2AwareFetch(robustFetch, lookupForHost) : robustFetch,
     };
 
     const task = new DownloadTask(taskOptions, {
@@ -1207,7 +1274,7 @@ class DownloadEngine extends EventEmitter {
         path: parsed.pathname + parsed.search,
         headers: buildRequestHeaders(url, headers),
         timeout,
-        lookup: dohFallbackLookup,
+        lookup: lookupForHost(parsed.hostname),
         agent: agentFor(parsed),
       }, (res) => {
         resolve({
@@ -1577,7 +1644,7 @@ class DownloadEngine extends EventEmitter {
           path: parsed.pathname + parsed.search,
           headers: buildRequestHeaders(currentUrl, jarHeader(jar, headers)),
           timeout: timeoutMs,
-          lookup: dohFallbackLookup,
+          lookup: lookupForHost(parsed.hostname),
           agent: agentFor(parsed),
         }, (res) => {
           jarNote(jar, res.headers);
@@ -2330,6 +2397,8 @@ module.exports = {
   parseDohIPv4,
   resolveDohIPv4,
   createDohFallbackLookup,
+  privateRefusingLookup,
+  lookupForHost,
   hlsFetchError,
   parseHlsMaster,
   parseHlsAudioGroups,

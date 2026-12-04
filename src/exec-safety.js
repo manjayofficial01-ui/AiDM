@@ -62,7 +62,10 @@ const SCRIPT_EXTENSIONS = new Set([
 function isInterpreterExe(exe) {
   const raw = String(exe == null ? '' : exe).trim();
   if (!raw) return false;
-  const base = path.basename(raw).toLowerCase();
+  // Windows ignores trailing dots and spaces in a path component, so
+  // "powershell.exe." resolves to powershell.exe. Normalise them away before
+  // the extension/stem checks or the deny-list is bypassed by one character.
+  const base = path.basename(raw).toLowerCase().replace(/[. ]+$/, '');
   if (!base) return false;
   // A script file is code whatever it is named.
   if (SCRIPT_EXTENSIONS.has(path.extname(base))) return true;
@@ -77,7 +80,7 @@ function isInterpreterExe(exe) {
  * @returns {string}
  */
 function interpreterRefusalReason(exe) {
-  const base = path.basename(String(exe == null ? '' : exe)).toLowerCase();
+  const base = path.basename(String(exe == null ? '' : exe)).toLowerCase().replace(/[. ]+$/, '');
   return 'Refused: the post-download command may not be a shell or script interpreter (' +
     `${base}) — a downloaded file could carry an attacker-chosen name.`;
 }

@@ -4,6 +4,11 @@
  * Detects video streams with quality/resolution/size metadata
  */
 
+// The MAIN-world interceptor is injected by this worker (not declared in the
+// manifest) so each frame can be handed a nonce the page cannot read. Classic
+// service worker, so importScripts is available synchronously.
+importScripts('interceptor.js');
+
 // The desktop server binds 127.0.0.1:18765 but walks UPWARDS if that port is
 // already taken (a second AiDM instance, a leftover socket). A hardcoded
 // origin then silently fails every request even while the app is running — so
@@ -374,6 +379,7 @@ try {
     // and grew for the whole browser session.
     tabNavAt.delete(tabId);
     pruneResolvedCaches();
+    forgetInterceptorFrames(tabId);
     schedulePersist();
   });
 } catch (e) {}
@@ -2258,7 +2264,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   } else if (info.menuItemId === 'aidm-download-image') {
     await sendToAiDM(info.srcUrl, extractFilename(info.srcUrl));
   } else if (info.menuItemId === 'aidm-download-all') {
-    chrome.tabs.sendMessage(tab.id, { action: 'collect-links' }, () => {
+    // Target the frame the user clicked. A tab-wide broadcast runs the
+    // collector once per frame, so an iframe page sent duplicate batches.
+    chrome.tabs.sendMessage(tab.id, { action: 'collect-links' }, { frameId: info.frameId || 0 }, () => {
       // Consume lastError (unhandled it logs "message port closed") and tell
       // the user when no content script can answer (chrome://, web store,
       // PDF viewer, pages loaded before the extension).
@@ -2293,9 +2301,109 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+// ── MAIN-world interceptor injection ──────────────────────────────────────────
+// A manifest-declared MAIN-world script cannot keep a secret: whatever token it
+// used to authenticate its window.postMessage would have to cross into the
+// page's realm, where page script can read it and forge messages. So the worker
+// mints a nonce per frame and injects the interceptor with that nonce as a
+// function argument — it then lives in a closure the page cannot reach, and the
+// content script only accepts messages carrying the nonce it was issued.
+
+/** tabId:frameId -> nonce issued to that frame's interceptor. */
+const interceptorNonces = new Map();
+
+function frameKey(tabId, frameId) {
+  return `${tabId}:${frameId}`;
+}
+
+function forgetInterceptorFrames(tabId) {
+  const prefix = `${tabId}:`;
+  for (const key of interceptorNonces.keys()) {
+    if (key.startsWith(prefix)) interceptorNonces.delete(key);
+  }
+}
+
+function newInterceptorNonce() {
+  try { return crypto.randomUUID(); } catch (e) {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+/**
+ * Persist the nonce map. The worker is killed aggressively; without this a
+ * restart between injection and the content script's request would leave it
+ * with no nonce, and it would drop every message the live interceptor sends.
+ */
+function persistInterceptorNonces() {
+  try {
+    chrome.storage.session.set({ interceptorNonces: Object.fromEntries(interceptorNonces) });
+  } catch (e) { /* session storage unavailable — the in-memory map still works */ }
+}
+
+function injectInterceptor(tabId, frameId) {
+  if (typeof tabId !== 'number' || tabId < 0) return;
+  const fid = typeof frameId === 'number' ? frameId : 0;
+  const nonce = newInterceptorNonce();
+  interceptorNonces.set(frameKey(tabId, fid), nonce);
+  persistInterceptorNonces();
+  try {
+    chrome.scripting.executeScript({
+      target: { tabId, frameIds: [fid] },
+      world: 'MAIN',
+      func: installInterceptor,
+      args: [nonce],
+    }).catch(() => { /* chrome:// page, PDF viewer, discarded frame */ });
+  } catch (e) { /* scripting unavailable for this URL */ }
+}
+
+/**
+ * The nonce issued to a frame, or null when none is live. Falls back to
+ * session storage because the worker may have restarted since injection.
+ * @param {number} tabId
+ * @param {number} frameId
+ * @returns {Promise<string|null>}
+ */
+async function interceptorNonceFor(tabId, frameId) {
+  if (typeof tabId !== 'number') return null;
+  const fid = typeof frameId === 'number' ? frameId : 0;
+  const key = frameKey(tabId, fid);
+  const live = interceptorNonces.get(key);
+  if (live) return live;
+  try {
+    const stored = await chrome.storage.session.get('interceptorNonces');
+    const map = stored && stored.interceptorNonces;
+    if (map && map[key]) {
+      interceptorNonces.set(key, map[key]);
+      return map[key];
+    }
+  } catch (e) { /* fall through to a fresh injection */ }
+  // Nothing on record: the worker restarted before the map was persisted, or
+  // this frame was injected by an older build. Inject now and hand back the
+  // fresh nonce — the previous instance's messages are simply rejected, and
+  // the content script's own dedup absorbs any duplicate detection.
+  injectInterceptor(tabId, fid);
+  return interceptorNonces.get(key) || null;
+}
+
+try {
+  chrome.webNavigation.onCommitted.addListener((details) => {
+    // A main-frame commit invalidates every subframe nonce from the old page.
+    if (details.frameId === 0) forgetInterceptorFrames(details.tabId);
+    injectInterceptor(details.tabId, details.frameId);
+  });
+} catch (e) { /* webNavigation unavailable — the popup still scans the DOM */ }
+
 // ── Message Handling ──────────────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.action === 'get-interceptor-nonce') {
+    const tabId = sender && sender.tab ? sender.tab.id : undefined;
+    interceptorNonceFor(tabId, sender ? sender.frameId : 0)
+      .then((nonce) => sendResponse({ nonce }))
+      .catch(() => sendResponse({ nonce: null }));
+    return true;
+  }
+
   if (msg.action === 'batch-download') {
     sendBatchToAiDM(msg.urls).then(success => sendResponse({ success }));
     return true;

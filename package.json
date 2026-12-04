@@ -1,9 +1,10 @@
 {
   "name": "aidm",
-  "version": "6.1.2",
+  "version": "6.1.3",
   "description": "AiDM - AI-powered download manager with a multi-connection engine, YouTube/DASH via yt-dlp, torrent/magnet, HTTP/2, and an IDM-style Chrome extension.",
   "main": "main.js",
   "scripts": {
+    "postinstall": "node tools/install-ip-shim.js",
     "start": "electron .",
     "dev": "electron . --dev",
     "pack": "node tools/sync-extension-version.js && electron-builder --dir",

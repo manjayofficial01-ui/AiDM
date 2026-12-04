@@ -3,6 +3,41 @@
 All releases, newest first. The README describes what AiDM *is*; this file
 records what changed in each version.
 
+## What's New in v6.1.3 — bug-hunt: DNS rebinding, extension trust, dead code
+
+**Fixed — a public host could hop onto your machine.** The redirect guard in
+the download engine already refused a public-to-private 302 (SSRF-01), but a
+fetched address was only judged at "add to queue" time. A hostile authoritative
+DNS could answer `93.184.216.34` to the check and `127.0.0.1` to the connect.
+The address is now refused inside the `lookup` callback itself — the same value
+the socket dials — across both the HTTP/1.1 and HTTP/2 transports, so DNS
+rebinding can no longer steer a download at loopback or the LAN.
+
+**Fixed — a page could not fake an AiDM interceptor message.** The MAIN-world
+media interceptor used to run as a self-starting content script whose
+`window.postMessage` was indistinguishable from anything the page itself could
+post. It is now injected by the service worker with a per-frame nonce captured
+in a function-argument closure; the isolated content script drops every message
+without a matching nonce. `chrome.tabs.sendMessage("collect-links")` also now
+targets the clicked frame only, so iframe pages stop sending duplicate
+"Download all" batches, and the popup guards every action against "no active
+tab" instead of throwing.
+
+**Fixed — a trailing dot or space smuggled a shell.** Windows strips those
+characters before resolving `powershell.exe.`, `cmd.exe.` and `node.exe.`,
+bypassing the post-download command deny-list. The deny list now normalises
+them away.
+
+**Removed dead code** (verified unused): `destroyAgents` and `hasFilenameExtension`
+imports, `ADAPT_COOLDOWN_MS`, `CODEBERG_ASSET_BASE`, `GALLERY_LOG_DIR`,
+`MP4_CONTAINERS`, `METALINK_NAMESPACES`, `agingRank`, `altPlayer`, `FALL_BACK`
+and `SPRING_FORWARD`.
+
+**Dependency hygiene:** `npm audit fix` cleared the two production advisories
+(`cross-spawn` critical, `ws` high, both transitive through `webtorrent`).
+
+Full suite: **127/127**.
+
 ## What's New in v6.1.2 — WCAG AA contrast close-out
 
 **Fixed — small text and status badges could drop below WCAG AA.** On selected

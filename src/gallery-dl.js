@@ -46,7 +46,6 @@ const { killTree, redact } = require('./yt-dlp.js');
 
 const IS_WIN = process.platform === 'win32';
 const CODEBERG_API = 'https://codeberg.org/api/v1/repos/mikf/gallery-dl/releases?limit=1';
-const CODEBERG_ASSET_BASE = 'https://codeberg.org/mikf/gallery-dl/releases/download';
 const NIGHTLY_ASSET_URL = 'https://github.com/gdl-org/builds/releases/latest/download/gallery-dl_windows.exe';
 
 function exeName() {
@@ -444,13 +443,6 @@ function mapExitCode(code, filesDone, stderrTail) {
 }
 
 // ── Runner ───────────────────────────────────────────────────────────────────
-
-const GALLERY_LOG_DIR = () => {
-  const base = IS_WIN
-    ? (process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '.', 'AppData', 'Local'))
-    : (process.env.XDG_DATA_HOME || (process.env.HOME && path.join(process.env.HOME, '.local', 'share')));
-  return path.join(base, IS_WIN ? 'AiDM' : 'aidm', 'gallery-dl-logs');
-};
 
 /**
  * Run one gallery download. Resolves { filesDone, lastFile, partial, warning }

@@ -75,6 +75,9 @@ class BridgeServer {
     this.host = options.host || '127.0.0.1';
     this.token = options.token || crypto.randomBytes(32).toString('hex');
     this.rateLimitOptions = options.rateLimit || { limit: CALLS_PER_MINUTE, windowMs: 60000 };
+    // One limiter per bridge, not per socket: a client could otherwise open N
+    // connections and multiply the per-minute cap by N.
+    this.limiter = new RateLimiter(this.rateLimitOptions);
     this.lookup = options.lookup;
     /** @type {import('net').Server|null} */
     this.server = null;
@@ -186,7 +189,7 @@ class BridgeServer {
     let buffer = '';
     let authenticated = false;
     /** @type {{ requested: string, limiter: RateLimiter }} */
-    let session = { requested: 'look', limiter: new RateLimiter(this.rateLimitOptions) };
+    let session = { requested: 'look', limiter: this.limiter };
 
     const fail = (message) => {
       try {

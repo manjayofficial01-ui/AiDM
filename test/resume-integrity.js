@@ -160,6 +160,17 @@ function sparsePart(name, total, written) {
     check('the LIVE task gets the freed slot', liveWoken === true, `liveWoken=${liveWoken}`);
   }
 
+  console.log('\n── 2a-2. a THROWING waiter must not eat the released slot ──');
+  {
+    const gate = new HostGate(1);
+    gate.acquire('cdn.test');
+    let liveWoken = false;
+    gate.waitForSlot('cdn.test', 'dead-task', () => { throw new Error('task is gone'); });
+    gate.waitForSlot('cdn.test', 'live-task', () => { liveWoken = true; return true; });
+    gate.release('cdn.test');
+    check('the live task gets the slot after a throwing waiter', liveWoken === true, `liveWoken=${liveWoken}`);
+  }
+
   console.log('\n── 2b. waiters are cleared when a task stops ──');
   {
     const gate = new HostGate(1);

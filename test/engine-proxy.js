@@ -7,7 +7,7 @@ const net = require('net');
 const http = require('http');
 const assert = require('assert');
 
-const { parseProxyUrl, connectViaProxy } = require('../src/engine/proxy');
+const { parseProxyUrl, connectViaProxy, ipv6ToBytes } = require('../src/engine/proxy');
 const { agentFor, setProxyUrl, getProxyState, destroyAgents } = require('../src/engine/agents');
 const { HostGate } = require('../src/engine/host-gate');
 const { proxyArgs, setProxyResolver } = require('../src/yt-dlp');
@@ -151,6 +151,7 @@ function startSocks5Proxy(opts = {}) {
       else if (atyp === 3) host = buf.subarray(5, 5 + buf[4]).toString('utf8');
       else host = 'ipv6.invalid';
       const port = buf.readUInt16BE(4 + addrLen);
+      if (opts.onRequest) opts.onRequest({ atyp, host, port, addr: Buffer.from(buf.subarray(4, 4 + addrLen)) });
       const reply = Buffer.alloc(10);
       reply[0] = 5; reply[1] = 0; reply[3] = 1;
       reply.writeUInt16BE(port, 8);
@@ -299,6 +300,40 @@ async function main() {
       } catch (e) { check('socks5h sends domains for proxy-side resolution — ' + e.message, false); }
     })();
     await expectReject('invalid target rejected', connectViaProxy(parseProxyUrl('http://127.0.0.1:1'), {}), /Invalid proxy target/);
+  }
+
+  // A compressed IPv6 literal must leave as ATYP 0x04 (16 raw bytes). It used
+  // to be sent as ATYP 0x03 with the literal as a "domain", so the proxy tried
+  // to resolve "2001:db8::1" via DNS and every IPv6-literal target failed.
+  console.log('\nSOCKS5 IPv6 literal encoding');
+  {
+    eq('ipv6 ::1 expands to 16 bytes', ipv6ToBytes('::1') && ipv6ToBytes('::1').toString('hex'),
+      '00000000000000000000000000000001');
+    eq('ipv6 2001:db8::1 expands', ipv6ToBytes('2001:db8::1').toString('hex'),
+      '20010db8000000000000000000000001');
+    eq('ipv6 full form matches compressed form',
+      ipv6ToBytes('2001:0db8:0000:0000:0000:0000:0000:0001').toString('hex'),
+      ipv6ToBytes('2001:db8::1').toString('hex'));
+    eq('ipv6 ::ffff:192.168.1.1 embeds the quad', ipv6ToBytes('::ffff:192.168.1.1').toString('hex'),
+      '00000000000000000000ffffc0a80101');
+    check('ipv6 brackets and zone are stripped',
+      ipv6ToBytes('[fe80::1%eth0]').toString('hex') === 'fe800000000000000000000000000001');
+    eq('ipv6 rejects a non-literal', ipv6ToBytes('not-an-ip'), null);
+    eq('ipv6 rejects nine groups', ipv6ToBytes('1:2:3:4:5:6:7:8:9'), null);
+
+    let seen = null;
+    const rec = await startSocks5Proxy({ onRequest: (r) => { seen = r; } });
+    try {
+      await connectViaProxy(parseProxyUrl(`socks5://127.0.0.1:${rec.port}`), { host: '2001:db8::1', port: 443 })
+        .then((s) => { try { s.destroy(); } catch (e) {} })
+        .catch(() => {});
+      check('compressed IPv6 goes out as ATYP 0x04', !!seen && seen.atyp === 4);
+      eq('compressed IPv6 carries the expanded bytes', seen && seen.addr.toString('hex'),
+        '20010db8000000000000000000000001');
+      eq('compressed IPv6 keeps the port', seen && seen.port, 443);
+    } finally {
+      await close(rec.server);
+    }
   }
 
   console.log('\nagents + setProxyUrl');
