@@ -3,6 +3,40 @@
 All releases, newest first. The README describes what AiDM *is*; this file
 records what changed in each version.
 
+## What's New in v6.2.0 — browser file capture, theme tokens, release
+
+**Fixed — ChatGPT / Gemini / Perplexity generated files now reach AiDM.** Two
+independent defects used to stack. The extension only announced `MediaSource`
+objects from `URL.createObjectURL`, so an ordinary generated CSV, PDF, ZIP or
+HTML was never offered; and even when it was, the service worker tried to
+`fetch()` the page's `blob:` URL — a cross-partition request Chromium blocks
+from M137. AiDM now captures generated-file blobs in the MAIN world by MIME and
+size (24 MB cap), reads the bytes in the page context, bridges them to the
+worker as a bounded `data:` URL and posts them straight to the local API. No
+certificate check is weakened and no login bypass is added. The desktop also no
+longer renames every generated file to `.png`: MIME-to-extension mapping now
+covers CSV/PDF/ZIP/HTML/JSON/Office, real filenames are preserved, and unknown
+types fall back to `bin` instead of an invented image extension.
+
+**Fixed — dotted filenames kept their meaningful segments.** `..\..\report.csv`
+used to be saved as `_..csv`; it is now `_.._report.csv`, and versioned names
+like `report.v2.final.csv` survive intact.
+
+**UI/UX — type and colour scales consolidated.** Twelve font sizes became an
+eight-step dense-desktop palette; phantom weights 450/550/650 were removed;
+radii, spacing and motion moved onto declared tokens. The standalone popup now
+defines its own font tokens. Audit score rose from 71 to 84 out of 100. A new
+`test/ui-tokens.js` guard fails the build if an off-scale value is reintroduced.
+
+**Research — competitive gap analysis dated 2026-12-14.** AiDM 3.55/5.0 vs
+Gopeed 2.0 3.45 and IDM 6.43 3.20. Gopeed 2.0 shipped TLS-fingerprint fallback
+for Cloudflare-fronted ChatGPT attachments — the same class of failure this
+release closes on the browser side. Full evidence in the workspace report.
+
+**Tests:** 130/130 suites, including three new shipped-code suites
+(`blob-handoff-naming`, `blob-file-capture`, `ui-tokens`). The live browser
+end-to-end path with a real AI-platform session remains to be verified.
+
 ## What's New in v6.1.3 — bug-hunt: DNS rebinding, extension trust, dead code
 
 **Fixed — a public host could hop onto your machine.** The redirect guard in
