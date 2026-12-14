@@ -1553,12 +1553,58 @@ async function swWallCheck(url, referrer) {
 // cannot fetch. Resolve them in the extension (same-origin context can read
 // the blob), then hand the raw bytes to the desktop as a `data:` URL — the
 // engine writes them directly without an HTTP probe.
+// ==TEST-EXPORT-BLOB-NAMING-BEGIN== (consumed by test/blob-handoff-naming.js)
+function sanitizeBlobFilename(name, ext) {
+  // Replace path characters only; keep interior dot segments. A leading dot
+  // run is dropped (no hidden/traversal names) but `report.v2` and
+  // `..\..\report` must not lose their meaningful segment. blobHandoffNaming
+  // already removed the real extension, so do NOT strip another here.
+  const safe = String(name || '')
+    .replace(/[\\/:*?"<>|\r\n]+/g, '_')
+    .replace(/^\.+/, '')
+    .trim();
+  return (safe || 'download') + '.' + ext;
+}
+
+// Generated files from ChatGPT/Gemini/Perplexity arrive as blobs typed
+// text/csv, application/pdf, application/zip, text/html, … — an image-only
+// map mis-saved every one of them as `.png`. Keep images, add the document
+// and archive types these platforms actually emit, and fall back to `bin`,
+// never to an image extension.
 const BLOB_MIME_EXT = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif',
   'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
   'image/tiff': 'tiff', 'image/x-icon': 'ico', 'image/avif': 'avif',
   'image/heic': 'heic', 'image/heif': 'heif',
+  'text/csv': 'csv', 'text/plain': 'txt', 'text/html': 'html',
+  'text/markdown': 'md', 'application/json': 'json',
+  'application/pdf': 'pdf', 'application/zip': 'zip',
+  'application/x-zip-compressed': 'zip', 'application/gzip': 'gz',
+  'application/xml': 'xml', 'text/xml': 'xml',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
 };
+
+/**
+ * Name + MIME for a blob handed off to the desktop. A page-supplied filename
+ * with a real extension wins (that is the file the site intended to save);
+ * otherwise derive the extension from the blob's MIME, ignoring parameters
+ * such as `;charset=utf-8`. Never invent `image/png` for an untyped blob.
+ * @returns {{mime: string, ext: string, finalName: string}}
+ */
+function blobHandoffNaming(blobType, filename) {
+  const name = typeof filename === 'string' ? filename.trim() : '';
+  const m = /\.([a-z0-9]{2,8})$/i.exec(name);
+  const realExt = m ? m[1].toLowerCase() : null;
+  const mime = String(blobType || '').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+  const ext = realExt || BLOB_MIME_EXT[mime] || 'bin';
+  // sanitizeBlobFilename appends `ext` itself — pass the extension-free stem
+  // or a real name would be saved as `report.csv.csv`.
+  const stem = realExt ? name.slice(0, -(realExt.length + 1)) : 'download-' + Date.now();
+  return { mime, ext, finalName: sanitizeBlobFilename(stem, ext) };
+}
+// ==TEST-EXPORT-BLOB-NAMING-END==
 
 function arrayBufferToBase64(buf) {
   const bytes = new Uint8Array(buf);
@@ -1570,10 +1616,50 @@ function arrayBufferToBase64(buf) {
   return btoa(bin);
 }
 
-function sanitizeBlobFilename(name, ext) {
-  const safe = String(name || '').replace(/[\\/:*?"<>|\r\n]+/g, '_').replace(/^\.+/, '').trim();
-  const base = safe.replace(/\.[^./\\]+$/, '') || 'image';
-  return base + '.' + ext;
+// ==TEST-EXPORT-FILE-BLOB-VALIDATION-BEGIN== (test/blob-file-capture.js)
+/** Validate a bridged generated-file payload before it reaches /api/download. */
+function validateFileBlobMessage(msg, maxBytes) {
+  if (!msg || typeof msg !== 'object') return { ok: false, reason: 'not an object' };
+  const url = String(msg.dataUrl || '');
+  if (!/^data:[a-z0-9.+-]+\/[^;,]*;base64,[A-Za-z0-9+/=\r\n]+$/i.test(url)) {
+    return { ok: false, reason: 'not a base64 data: URL' };
+  }
+  const declared = Number(msg.bytes);
+  if (!Number.isFinite(declared) || declared <= 0) return { ok: false, reason: 'bad byte count' };
+  const cap = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : 24 * 1024 * 1024;
+  if (declared > cap) return { ok: false, reason: 'too large' };
+  // Base64 is 4/3 of the raw size; reject an inflated body before it is sent.
+  if (url.length > Math.ceil(cap * 4 / 3) + 256) return { ok: false, reason: 'body too large' };
+  return { ok: true, url, filename: msg.filename || undefined,
+    mime: String(msg.mime || 'application/octet-stream'), bytes: declared };
+}
+// ==TEST-EXPORT-FILE-BLOB-VALIDATION-END==
+
+/** Post bridged blob bytes straight to the local API (worker never fetches blob:). */
+async function sendBridgedFileBlob(msg) {
+  const v = validateFileBlobMessage(msg);
+  if (!v.ok) return { sent: false, success: false, error: v.reason };
+  const body = {
+    url: v.url,
+    filename: v.filename,
+    meta: { contentType: v.mime, sourceType: 'browser-generated-file' },
+  };
+  try {
+    const post = await fetch(`${AIDM_API_BASE}/api/download`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000),
+    });
+    const data = await post.json();
+    if (data && data.success) {
+      if (!data.duplicate) { interceptedCount++; schedulePersist(); }
+      return { sent: !data.duplicate, success: true, duplicate: !!data.duplicate };
+    }
+    return { sent: false, success: false, error: (data && data.error) || 'upload failed' };
+  } catch (e) {
+    return { sent: false, success: false, error: e.message };
+  }
 }
 
 async function sendBlobToAiDM(url, filename, opts = {}) {
@@ -1581,16 +1667,11 @@ async function sendBlobToAiDM(url, filename, opts = {}) {
     const resp = await fetch(url);
     if (!resp.ok) return { sent: false, success: false, error: 'fetch ' + resp.status };
     const blob = await resp.blob();
-    const mime = (blob && blob.type) || 'image/png';
-    const ext = BLOB_MIME_EXT[mime.toLowerCase()] || 'png';
     const buf = await blob.arrayBuffer();
-    // `extractFilename(blobUrl)` returns 'download', so prefer the caller's
-    // filename when it looks real, otherwise stamp one.
-    const looksReal = filename && filename !== 'download' && /\.[a-z0-9]{2,5}$/i.test(filename);
-    const finalName = sanitizeBlobFilename(
-      looksReal ? filename : `image-${Date.now()}.${ext}`,
-      ext
-    );
+    // `extractFilename(blobUrl)` returns 'download'. blobHandoffNaming keeps
+    // the site's real extension when it has one, otherwise uses the blob's
+    // MIME type (CSV/PDF/ZIP/HTML from AI platforms are no longer `.png`).
+    const { mime, finalName } = blobHandoffNaming(blob && blob.type, filename);
     const dataUrl = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
     const body = {
       url: dataUrl,
@@ -2401,6 +2482,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     interceptorNonceFor(tabId, sender ? sender.frameId : 0)
       .then((nonce) => sendResponse({ nonce }))
       .catch(() => sendResponse({ nonce: null }));
+    return true;
+  }
+
+  // Generated-file blob bytes read in the page context by content.js. The
+  // service worker cannot fetch a page's blob URL (cross-partition, M137+),
+  // so the bytes arrive as a bounded data: URL instead.
+  if (msg.action === 'file-blob-download') {
+    sendBridgedFileBlob(msg).then(r => sendResponse({
+      success: !!(r && r.success),
+      duplicate: !!(r && r.duplicate),
+      error: (r && r.error) || undefined,
+    }));
     return true;
   }
 

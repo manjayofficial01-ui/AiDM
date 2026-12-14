@@ -415,6 +415,37 @@ function installInterceptor(nonce) {
   }
 
   // ── 1. Intercept URL.createObjectURL ──────────────────────────────────────
+  // ==TEST-EXPORT-FILE-BLOB-POLICY-BEGIN== (test/blob-file-capture.js)
+  // A generated CSV/PDF/ZIP/HTML is an ordinary Blob, not a MediaSource. The
+  // old hook only announced MediaSource objects, so the file never reached
+  // AiDM. Announce bounded metadata here; the bytes are read in the PAGE
+  // context by content.js — an MV3 worker cannot fetch a page's blob URL
+  // after Chromium's blob-URL partitioning (M137+, all users in M142).
+  const FILE_BLOB_MIME = [
+    'text/csv', 'text/plain', 'text/html', 'text/markdown', 'application/json',
+    'application/pdf', 'application/zip', 'application/x-zip-compressed',
+    'application/gzip', 'application/xml', 'text/xml',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ];
+  const MAX_FILE_BLOB_BYTES = 24 * 1024 * 1024; // base64 + JSON stays under the 128 MB server cap
+
+  function isFileBlobMime(mime) {
+    const key = String(mime || '').split(';')[0].trim().toLowerCase();
+    return FILE_BLOB_MIME.indexOf(key) !== -1;
+  }
+
+  function shouldCaptureFileBlob(mime, size) {
+    if (!isFileBlobMime(mime)) return false;
+    if (typeof size !== 'number' || !isFinite(size) || size <= 0) return false;
+    return size <= MAX_FILE_BLOB_BYTES;
+  }
+  // ==TEST-EXPORT-FILE-BLOB-POLICY-END==
+
+  const fileBlobUrls = new Set();
+  const FILE_BLOB_URL_MAX = 64;
+
   const origCreateObjectURL = URL.createObjectURL;
 
   URL.createObjectURL = function (obj) {
@@ -422,6 +453,16 @@ function installInterceptor(nonce) {
     try {
       if (obj instanceof MediaSource) {
         postToContentScript('mse-blob', { blobUrl });
+      } else if (obj instanceof Blob) {
+        // Only generated-file types. The site's filename travels with the
+        // anchor's download attribute at click time, not here.
+        if (shouldCaptureFileBlob(obj.type, obj.size) && !fileBlobUrls.has(blobUrl)) {
+          fileBlobUrls.add(blobUrl);
+          if (fileBlobUrls.size > FILE_BLOB_URL_MAX) {
+            fileBlobUrls.delete(fileBlobUrls.values().next().value);
+          }
+          postToContentScript('file-blob', { blobUrl, mime: obj.type, size: obj.size });
+        }
       }
     } catch (e) { /* swallow */ }
     return blobUrl;
@@ -701,12 +742,18 @@ function installInterceptor(nonce) {
       if (!e.isTrusted) return;
       const t = e.target;
       const a = t && t.closest ? t.closest('a[href], area[href]') : null;
-      if (!a || !a.href || !/^https?:/i.test(a.href)) return;
+      if (!a || !a.href) return;
       const isDownloadAttr = a.hasAttribute('download');
+      // Generated-file blobs (ChatGPT/Gemini/Perplexity) have no HTTP URL.
+      // Accept them ONLY when the anchor explicitly carries `download` AND
+      // we announced that blob at creation time — never a random page blob.
+      const isFileBlob = /^blob:/i.test(a.href) && isDownloadAttr && fileBlobUrls.has(a.href);
+      if (!isFileBlob && !/^https?:/i.test(a.href)) return;
       if (!isDownloadAttr && !DL_LINK_RE.test(a.href)) return;
       postToContentScript('download-link', {
         url: a.href,
         filename: (a.getAttribute('download') || '').trim() || undefined,
+        fileBlob: isFileBlob || undefined,
       });
     } catch (err) { /* swallow */ }
   }, true);

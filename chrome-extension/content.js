@@ -1541,6 +1541,52 @@ function normalizeStreamUrl(u) {
   const mseBlobUrls = new Set();
   const interceptedMediaUrls = new Set();
   const blobToRealUrlMap = new Map();
+  // Generated-file blobs announced by the MAIN world. Kept separate from the
+  // MSE map: these are documents, never video sources.
+  const fileBlobUrls = new Map(); // blobUrl -> { mime, size }
+
+  // ==TEST-EXPORT-BLOB-HANDOFF-URL-BEGIN== (test/blob-file-capture.js)
+  /** Build the bounded data: URL POSTed to the local desktop API. */
+  function buildFileBlobPayload(bytes, mime, filename) {
+    if (!bytes || !bytes.byteLength) return null;
+    const safeMime = String(mime || '').split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+    let bin = '';
+    const view = new Uint8Array(bytes);
+    const CHUNK = 0x8000;
+    for (let i = 0; i < view.length; i += CHUNK) {
+      bin += String.fromCharCode.apply(null, view.subarray(i, i + CHUNK));
+    }
+    return {
+      url: 'data:' + safeMime + ';base64,' + btoa(bin),
+      filename: String(filename || '').trim() || undefined,
+      mime: safeMime,
+      bytes: view.length,
+    };
+  }
+  // ==TEST-EXPORT-BLOB-HANDOFF-URL-END==
+
+  /** Read the page's blob in THIS context, then bridge bytes to the worker. */
+  function handoffFileBlob(blobUrl, filename) {
+    const meta = fileBlobUrls.get(blobUrl) || {};
+    try {
+      fetch(blobUrl)
+        .then((resp) => { if (!resp.ok) throw new Error('fetch ' + resp.status); return resp.blob(); })
+        .then((blob) => blob.arrayBuffer())
+        .then((buf) => {
+          const payload = buildFileBlobPayload(buf, meta.mime, filename);
+          if (!payload) return;
+          chrome.runtime.sendMessage({
+            action: 'file-blob-download',
+            dataUrl: payload.url,
+            filename: payload.filename,
+            mime: payload.mime,
+            sourceUrl: blobUrl,
+            bytes: payload.bytes,
+          }, () => { void chrome.runtime.lastError; });
+        })
+        .catch(() => { /* page revoked the blob — nothing we can recover */ });
+    } catch (e) { /* swallow */ }
+  }
 
   function looksLikeMedia(url) {
     if (!url || typeof url !== 'string') return false;
@@ -1621,7 +1667,19 @@ function normalizeStreamUrl(u) {
         }
       });
       scheduleSyncCapsules();
+    } else if (type === 'file-blob' && blobUrl) {
+      // MAIN world announced a generated file at createObjectURL time.
+      // Content scripts run in the page's storage partition, so fetch(blob:)
+      // works here (it does NOT work in the MV3 service worker).
+      fileBlobUrls.set(blobUrl, { mime: data.mime || '', size: data.size || 0 });
+      if (fileBlobUrls.size > 64) fileBlobUrls.delete(fileBlobUrls.keys().next().value);
     } else if (type === 'download-link' && url) {
+      // A generated-file blob is not a media row: read its bytes HERE and
+      // hand them to the worker. Chrome/downloads never sees a usable URL.
+      if (data.fileBlob && /^blob:/i.test(url)) {
+        handoffFileBlob(url, filename);
+        return;
+      }
       // The browser would have downloaded this natively (captured in
       // interceptor.js). Merge it with the filename the link intends so the
       // capsule/popup offer the exact file the site itself would save.
@@ -2883,7 +2941,7 @@ function normalizeStreamUrl(u) {
 
     .aidm-cap-now {
       flex: none;
-      font-size: 8px;
+      font-size: 10px;
       font-weight: 700;
       letter-spacing: .5px;
       color: #16a34a;

@@ -3,11 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <style>
+    /* Standalone popup: define the same tokens the desktop renderer uses. */
+    :root {
+      --font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+      --text-page-title: 24px; --text-section: 16px; --text-ui: 14px;
+      --text-body: 13px; --text-label: 12px; --text-meta: 11px; --text-micro: 10px;
+    }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
       width: 400px;
       min-height: 200px;
-      font-family: 'Segoe UI', -apple-system, sans-serif;
+      font-family: var(--font);
       background: #f2f6fc;
       color: #1a2b4a;
       /* Semantic state contract (APP-012 / AUD-017) — same token NAMES as the
@@ -32,7 +39,7 @@
       border-bottom: 1px solid #0f4da8;
     }
     .header-left { display: flex; align-items: center; gap: 8px; }
-    .logo { font-size: 20px; }
+    .logo { font-size: 24px; }
     .title { font-size: 14px; font-weight: 700; color: #ffffff; }
     .subtitle { font-size: 10px; color: #cfe2f8; }
     .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--state-danger); }
